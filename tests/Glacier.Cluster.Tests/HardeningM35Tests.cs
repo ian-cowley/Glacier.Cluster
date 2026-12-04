@@ -21,6 +21,7 @@ using Glacier.Cluster.Protocol;
 using Glacier.Cluster.Protocol.Inference;
 using Glacier.Cluster.Scheduler;
 using Glacier.Cluster.Scheduler.LogicalPlan;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Serialization;
 using Glacier.Cluster.Shuffle;
 using Glacier.Cluster.Simulator;
@@ -108,19 +109,28 @@ public sealed class HardeningM35Tests
             await writer.WriteAsync(buf.AsMemory(0, len));
             await writer.FlushAsync();
 
-            byte[] rx = new byte[64];
+            byte[] rx = new byte[1024];
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            int read = await rawSocket.ReceiveAsync(rx, SocketFlags.None, cts.Token);
+            int read;
+            do
+            {
+                read = await rawSocket.ReceiveAsync(rx, SocketFlags.None, cts.Token);
+            }
+            while (read > 0);
             Assert.Equal(0, read); // Server closed unauthenticated socket
         }
 
-        // 2. Wrong secret (both same length and shorter length) receives Unauthorized and socket closes.
+        using var authCtx = new PqcClusterAuthContext(secret);
+
+        // 2. Wrong secret fails PQC transport handshake (both same length and shorter length) and application-layer secret check returns Unauthorized.
         foreach (string badSecret in new[] { "m35-strong-cluster-secret-wrong", "x" })
         {
-            var badSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            await badSocket.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-            await using var pipe = new SocketDuplexPipe(badSocket);
-            await using var badConn = new DuplexConnection(Guid.Empty, pipe);
+            using var badAuthCtx = new PqcClusterAuthContext(badSecret);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+                await ConnectPqcSocketAsync(coordinator.Port, badAuthCtx));
+
+            await using var pBad = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
+            await using var badConn = new DuplexConnection(Guid.Empty, pBad);
             badConn.Start();
 
             var badProfile = NodeHardwareProfile.ProbeLocal(Guid.NewGuid(), 0x7F000001);
@@ -136,9 +146,7 @@ public sealed class HardeningM35Tests
         var w1Profile = NodeHardwareProfile.ProbeLocal(Guid.NewGuid(), 0x7F000001);
         var w2Profile = NodeHardwareProfile.ProbeLocal(Guid.NewGuid(), 0x7F000001);
 
-        var s1 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s1.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var p1 = new SocketDuplexPipe(s1);
+        await using var p1 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var c1 = new DuplexConnection(Guid.Empty, p1);
         c1.Start();
         using (var join1 = await c1.SendRequestAsync(
@@ -150,9 +158,7 @@ public sealed class HardeningM35Tests
             Assert.Equal(NodeJoinStatus.Accepted, r1.Status);
         }
 
-        var s2 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s2.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var p2 = new SocketDuplexPipe(s2);
+        await using var p2 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var c2 = new DuplexConnection(Guid.Empty, p2);
         c2.Start();
         using (var join2 = await c2.SendRequestAsync(
@@ -899,10 +905,9 @@ public sealed class HardeningM35Tests
         var w2Id = Guid.NewGuid();
         var w1Profile = NodeHardwareProfile.ProbeLocal(w1Id, 0x7F000001);
         var w2Profile = NodeHardwareProfile.ProbeLocal(w2Id, 0x7F000001);
+        using var authCtx = new PqcClusterAuthContext(secret);
 
-        var s1 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s1.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var p1 = new SocketDuplexPipe(s1);
+        await using var p1 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var c1 = new DuplexConnection(Guid.Empty, p1);
         c1.Start();
 
@@ -913,9 +918,7 @@ public sealed class HardeningM35Tests
             Assert.Equal(w1Id, r1.AssignedNodeId);
         }
 
-        var s2 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s2.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var p2 = new SocketDuplexPipe(s2);
+        await using var p2 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var c2 = new DuplexConnection(Guid.Empty, p2);
         c2.Start();
 
@@ -960,9 +963,7 @@ public sealed class HardeningM35Tests
             vramAvailableBytes: 0UL,
             hostIpv4Address: 0x7F000001);
 
-        var s3 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s3.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var p3 = new SocketDuplexPipe(s3);
+        await using var p3 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var c3 = new DuplexConnection(Guid.Empty, p3);
         c3.Start();
 
@@ -1086,10 +1087,10 @@ public sealed class HardeningM35Tests
         var w3Profile = NodeHardwareProfile.ProbeLocal(w3Id, 0x7F000001);
         var otherProfile = NodeHardwareProfile.ProbeLocal(otherId, 0x7F000001);
 
+        using var authCtx = new PqcClusterAuthContext(secret);
+
         // 1. Connect cOld and join as W3
-        var sOld = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await sOld.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var pOld = new SocketDuplexPipe(sOld);
+        await using var pOld = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var cOld = new DuplexConnection(Guid.Empty, pOld);
         cOld.Start();
 
@@ -1102,9 +1103,7 @@ public sealed class HardeningM35Tests
         }
 
         // 2. Reconnect W3 on cNew with StageDispatch handler
-        var sNew = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await sNew.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var pNew = new SocketDuplexPipe(sNew);
+        await using var pNew = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         DuplexConnection? cNewRef = null;
         await using var cNew = new DuplexConnection(
             Guid.Empty,
@@ -1311,10 +1310,10 @@ public sealed class HardeningM35Tests
         var w3Id = Guid.NewGuid();
         var w3Profile = NodeHardwareProfile.ProbeLocal(w3Id, 0x7F000001);
 
+        using var authCtx = new PqcClusterAuthContext(secret);
+
         // 1. Connect cNew and join as W3
-        var sNew = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await sNew.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var pNew = new SocketDuplexPipe(sNew);
+        await using var pNew = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         DuplexConnection? cNewRef = null;
         await using var cNew = new DuplexConnection(
             Guid.Empty,
@@ -1348,9 +1347,7 @@ public sealed class HardeningM35Tests
         }
 
         // 2. Intervening socket cOther joins as W3, temporarily overwriting _workerConnections[W3]
-        var sOther = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await sOther.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var pOther = new SocketDuplexPipe(sOther);
+        await using var pOther = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         await using var cOther = new DuplexConnection(Guid.Empty, pOther);
         cOther.Start();
 
@@ -1425,9 +1422,8 @@ public sealed class HardeningM35Tests
         var w1Profile = NodeHardwareProfile.ProbeLocal(w1Id, 0x7F000001);
         var dispatchReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var s1 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s1.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        var p1 = new SocketDuplexPipe(s1);
+        using var authCtx = new PqcClusterAuthContext(secret);
+        var p1 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         var c1 = new DuplexConnection(
             Guid.Empty,
             p1,
@@ -1469,10 +1465,9 @@ public sealed class HardeningM35Tests
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var submitTask = coordinator.SubmitJobAsync(dag, cts.Token);
 
-            // Wait until W1 receives StageDispatch, then abruptly close socket without NodeLeaveMessage
+            // Wait until W1 receives StageDispatch, then abruptly close transport without NodeLeaveMessage
             await dispatchReceived.Task.WaitAsync(cts.Token);
             await c1.DisposeAsync();
-            s1.Dispose();
 
             var completion = await submitTask;
             Assert.Equal(JobCompletionStatus.Failed, completion.Status);
@@ -1481,7 +1476,6 @@ public sealed class HardeningM35Tests
         finally
         {
             await c1.DisposeAsync();
-            s1.Dispose();
         }
     }
 
@@ -1499,10 +1493,9 @@ public sealed class HardeningM35Tests
 
         var w1Id = Guid.NewGuid();
         var w1Profile = NodeHardwareProfile.ProbeLocal(w1Id, 0x7F000001);
+        using var authCtx = new PqcClusterAuthContext(secret);
 
-        var s1 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await s1.ConnectAsync(IPAddress.Loopback, coordinator.Port);
-        await using var p1 = new SocketDuplexPipe(s1);
+        await using var p1 = await ConnectPqcSocketAsync(coordinator.Port, authCtx);
         DuplexConnection? c1Ref = null;
         await using var c1 = new DuplexConnection(
             Guid.Empty,
@@ -1567,6 +1560,13 @@ public sealed class HardeningM35Tests
         var completion = await coordinator.SubmitJobAsync(dag, cts.Token);
         Assert.Equal(JobCompletionStatus.Failed, completion.Status);
         Assert.NotNull(completion.ErrorMessage);
+    }
+
+    private static async Task<PqcClusterTransport> ConnectPqcSocketAsync(ushort port, PqcClusterAuthContext authContext)
+    {
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        await socket.ConnectAsync(IPAddress.Loopback, port);
+        return await PqcClusterTransport.ConnectAsync(new SocketDuplexPipe(socket), authContext);
     }
 
     private sealed class PairDuplexPipe : IDuplexPipe

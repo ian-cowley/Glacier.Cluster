@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Glacier.Cluster.Protocol;
+using Glacier.Cluster.Security;
 
 /// <summary>
 /// Encapsulates a complete parsed Glacier.Cluster wire frame.
@@ -471,6 +472,10 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _connectionLocks = new();
     private readonly DuplexTransportFactory _transportFactory;
     private readonly Func<ClusterFrame, ValueTask>? _inboundFrameHandler;
+    private readonly bool _requireEncryptedTransport;
+    private readonly PqcTransportOptions? _transportOptions;
+    private readonly PqcClusterAuthContext? _authContext;
+    private readonly bool _ownsAuthContext;
     private ulong _nextCorrelationId;
     private int _isDisposed;
 
@@ -480,10 +485,23 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
     public DuplexConnectionPool(
         Guid localNodeId,
         DuplexTransportFactory? transportFactory = null,
-        Func<ClusterFrame, ValueTask>? inboundFrameHandler = null)
+        Func<ClusterFrame, ValueTask>? inboundFrameHandler = null,
+        string? clusterSecret = null,
+        bool requireEncryptedTransport = false,
+        ClusterSecretKdfMode secretKdfMode = ClusterSecretKdfMode.Argon2idPrecomputed,
+        PqcTransportOptions? transportOptions = null)
     {
         _localNodeId = localNodeId;
-        _transportFactory = transportFactory ?? DefaultSocketTransportFactory;
+        _requireEncryptedTransport = requireEncryptedTransport;
+        _transportOptions = transportOptions;
+        _authContext = PqcClusterAuthContext.CreateForNode(
+            clusterSecret,
+            requireEncryptedTransport,
+            secretKdfMode,
+            transportOptions,
+            nameof(clusterSecret));
+        _ownsAuthContext = _authContext != null;
+        _transportFactory = transportFactory ?? CreateDefaultSocketTransportAsync;
         _inboundFrameHandler = inboundFrameHandler;
     }
 
@@ -516,6 +534,13 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
             }
 
             IDuplexPipe pipe = await _transportFactory(remoteNodeId, remoteEndPoint, ct).ConfigureAwait(false);
+            if (_requireEncryptedTransport && pipe is not PqcClusterTransport)
+            {
+                if (pipe is IAsyncDisposable asyncDisp) await asyncDisp.DisposeAsync().ConfigureAwait(false);
+                else if (pipe is IDisposable disp) disp.Dispose();
+                throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+            }
+
             var connection = new DuplexConnection(remoteNodeId, pipe, unsolicitedFrameHandler: _inboundFrameHandler);
             connection.Start();
 
@@ -537,7 +562,12 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
         IDuplexPipe pipe,
         Socket? underlyingSocket = null)
     {
+        ArgumentNullException.ThrowIfNull(pipe);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _isDisposed) != 0, this);
+        if (_requireEncryptedTransport && pipe is not PqcClusterTransport)
+        {
+            throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+        }
 
         SemaphoreSlim gate = _connectionLocks.GetOrAdd(remoteNodeId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync().ConfigureAwait(false);
@@ -575,6 +605,19 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
         {
             gate.Release();
         }
+    }
+
+    private async ValueTask<IDuplexPipe> CreateDefaultSocketTransportAsync(
+        Guid remoteNodeId,
+        EndPoint endPoint,
+        CancellationToken ct)
+    {
+        IDuplexPipe rawPipe = await DefaultSocketTransportFactory(remoteNodeId, endPoint, ct).ConfigureAwait(false);
+        if (_authContext != null)
+        {
+            return await PqcClusterTransport.ConnectAsync(rawPipe, _authContext, _transportOptions, ct).ConfigureAwait(false);
+        }
+        return rawPipe;
     }
 
     private static async ValueTask<IDuplexPipe> DefaultSocketTransportFactory(
@@ -616,6 +659,10 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
             kvp.Value.Dispose();
         }
         _connectionLocks.Clear();
+        if (_ownsAuthContext)
+        {
+            _authContext?.Dispose();
+        }
     }
 
     public void Dispose()
@@ -634,5 +681,9 @@ public sealed class DuplexConnectionPool : IAsyncDisposable, IDisposable
             kvp.Value.Dispose();
         }
         _connectionLocks.Clear();
+        if (_ownsAuthContext)
+        {
+            _authContext?.Dispose();
+        }
     }
 }

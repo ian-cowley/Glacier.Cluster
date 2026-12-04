@@ -4,6 +4,7 @@ using System;
 using System.Net;
 using System.Text.Json.Serialization;
 using Glacier.Cluster.Protocol;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Shuffle;
 
 public sealed class ClusterWorkerOptions
@@ -14,6 +15,10 @@ public sealed class ClusterWorkerOptions
     public ushort ShufflePort { get; init; } = 0; // 0 = dynamic ephemeral port
     public string Hostname { get; init; } = Environment.MachineName;
     public string ClusterSecret { get; init; } = string.Empty;
+    public bool RequireEncryptedTransport { get; init; }
+    public ClusterSecretKdfMode SecretKdfMode { get; init; } = ClusterSecretKdfMode.Argon2idPrecomputed;
+    [JsonIgnore]
+    public PqcTransportOptions? TransportOptions { get; init; }
     public TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromMilliseconds(500);
     public int MaxConcurrentTasks { get; init; } = 0; // 0 = logical core count
     public string SpillDirectory { get; init; } = string.Empty;

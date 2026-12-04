@@ -6,6 +6,7 @@ using Glacier.Cluster.Coordinator;
 using Glacier.Cluster.Inference.Pipeline;
 using Glacier.Cluster.Protocol;
 using Glacier.Cluster.Scheduler;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Shuffle;
 using Glacier.Cluster.Simulator;
 using Glacier.Cluster.Transport;
@@ -31,6 +32,7 @@ using Glacier.Cluster.Worker;
 [JsonSerializable(typeof(SchedulerAffinityWeights))]
 [JsonSerializable(typeof(ClusterCoordinatorOptions))]
 [JsonSerializable(typeof(ClusterWorkerOptions))]
+[JsonSerializable(typeof(ClusterSecretKdfMode))]
 [JsonSerializable(typeof(ClusterSimulatorOptions))]
 [JsonSerializable(typeof(StageTelemetry))]
 [JsonSerializable(typeof(List<StageTelemetry>))]

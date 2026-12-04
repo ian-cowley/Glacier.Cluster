@@ -186,7 +186,7 @@ public sealed class ClusterDaemonTests
             ClusterSecret = "wrong-" + Guid.NewGuid().ToString("N")
         });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => unauthorizedWorker.StartAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => unauthorizedWorker.StartAsync());
         Assert.Equal(0, coordinator.Membership.ActiveNodeCount);
 
         // 2. Matching secret succeeds, stays connected over TCP, and propagates dynamic ShufflePort

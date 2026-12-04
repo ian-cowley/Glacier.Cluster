@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using Glacier.Cluster.Protocol;
 using Glacier.Cluster.Scheduler;
 using Glacier.Cluster.Scheduler.LogicalPlan;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Shuffle;
 
 public sealed class ClusterCoordinatorOptions
@@ -25,6 +26,10 @@ public sealed class ClusterCoordinatorOptions
     [JsonIgnore]
     public IPAddress BindAddress { get; init; } = IPAddress.Any;
     public string ClusterSecret { get; init; } = string.Empty;
+    public bool RequireEncryptedTransport { get; init; }
+    public ClusterSecretKdfMode SecretKdfMode { get; init; } = ClusterSecretKdfMode.Argon2idPrecomputed;
+    [JsonIgnore]
+    public PqcTransportOptions? TransportOptions { get; init; }
     public TimeSpan HeartbeatAuditInterval { get; init; } = TimeSpan.FromMilliseconds(500);
     public int MaxTaskRetries { get; init; } = 3;
     public bool EnableConsensusReplication { get; init; } = false;
@@ -45,6 +50,8 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
     private readonly StageCompiler _stageCompiler;
     private readonly ActiveStandbyConsensusLedger? _consensusLedger;
     private readonly byte[]? _expectedSecretHash;
+    private readonly PqcClusterAuthContext? _authContext;
+    private readonly SemaphoreSlim _handshakeGate = new(PqcClusterTransport.MaxConcurrentPreAuthHandshakes, PqcClusterTransport.MaxConcurrentPreAuthHandshakes);
 
     private readonly ConcurrentDictionary<Guid, ActiveJobContext> _activeJobs = new();
     private readonly ConcurrentDictionary<Guid, DuplexConnection> _workerConnections = new();
@@ -93,6 +100,12 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
         _expectedSecretHash = string.IsNullOrEmpty(_options.ClusterSecret)
             ? null
             : SHA256.HashData(Encoding.UTF8.GetBytes(_options.ClusterSecret));
+        _authContext = PqcClusterAuthContext.CreateForNode(
+            _options.ClusterSecret,
+            _options.RequireEncryptedTransport,
+            _options.SecretKdfMode,
+            _options.TransportOptions,
+            nameof(options));
 
         _membershipManager.WorkerLeft += OnWorkerLeft;
         _membershipManager.WorkerHealthChanged += OnWorkerHealthChanged;
@@ -145,6 +158,12 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
         IDuplexPipe coordinatorSidePipe,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(coordinatorSidePipe);
+        if (_options.RequireEncryptedTransport && coordinatorSidePipe is not PqcClusterTransport)
+        {
+            throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+        }
+
         var authState = new ConnectionAuthState { ConnectionKey = workerNodeId };
         DuplexConnection? connection = null;
         connection = new DuplexConnection(
@@ -165,6 +184,10 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
         IDuplexPipe peerPipe)
     {
         ArgumentNullException.ThrowIfNull(peerPipe);
+        if (_options.RequireEncryptedTransport && peerPipe is not PqcClusterTransport)
+        {
+            throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+        }
         var authState = new ConnectionAuthState { ConnectionKey = peerCoordinatorId };
         DuplexConnection? connection = null;
         connection = new DuplexConnection(
@@ -212,13 +235,16 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
                 {
                     var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
                     await socket.ConnectAsync(peerEp, ct).ConfigureAwait(false);
-                    var pipe = new SocketDuplexPipe(socket);
+                    IDuplexPipe rawPipe = new SocketDuplexPipe(socket);
+                    IDuplexPipe pipe = _authContext != null
+                        ? await PqcClusterTransport.ConnectAsync(rawPipe, _authContext, _options.TransportOptions, ct).ConfigureAwait(false)
+                        : rawPipe;
                     var authState = new ConnectionAuthState { ConnectionKey = Guid.NewGuid() };
                     DuplexConnection? newConn = null;
                     newConn = new DuplexConnection(
                         authState.ConnectionKey,
                         pipe,
-                        socket,
+                        pipe is PqcClusterTransport ? null : socket,
                         unsolicitedFrameHandler: frame => HandleInboundFrameAsync(newConn!, authState, frame));
                     newConn.Start();
                     _peerConnections[peerEp] = newConn;
@@ -1021,27 +1047,103 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
                 socket.ReceiveTimeout = 120_000;
                 socket.SendTimeout = 120_000;
 
-                var pipe = new SocketDuplexPipe(socket);
-                Guid tempId = Guid.NewGuid();
-                if (socket.RemoteEndPoint != null)
+                if (_authContext != null)
                 {
-                    _workerEndPoints[tempId] = socket.RemoteEndPoint;
+                    if (!_handshakeGate.Wait(0))
+                    {
+                        try { socket.Dispose(); } catch { }
+                        continue;
+                    }
+
+                    _ = Task.Run(async () =>
+                    {
+                        PqcClusterTransport? securePipe = null;
+                        bool gateReleased = false;
+                        try
+                        {
+                            EndPoint? remoteEndPoint = socket.RemoteEndPoint;
+                            var rawPipe = new SocketDuplexPipe(socket);
+                            securePipe = await PqcClusterTransport.AcceptAsync(
+                                rawPipe,
+                                _authContext,
+                                _options.TransportOptions,
+                                ct).ConfigureAwait(false);
+                            _handshakeGate.Release();
+                            gateReleased = true;
+
+                            if (Volatile.Read(ref _isDisposed) != 0 || ct.IsCancellationRequested)
+                            {
+                                await securePipe.DisposeAsync().ConfigureAwait(false);
+                                return;
+                            }
+
+                            Guid tempId = Guid.NewGuid();
+                            if (remoteEndPoint != null)
+                            {
+                                _workerEndPoints[tempId] = remoteEndPoint;
+                            }
+
+                            var authState = new ConnectionAuthState
+                            {
+                                ConnectionKey = tempId,
+                                RemoteEndPoint = remoteEndPoint
+                            };
+                            DuplexConnection? connection = null;
+                            connection = new DuplexConnection(
+                                tempId,
+                                securePipe,
+                                underlyingSocket: null,
+                                unsolicitedFrameHandler: frame => HandleInboundFrameAsync(connection!, authState, frame));
+
+                            _workerConnections[tempId] = connection;
+                            connection.Start();
+                            securePipe = null; // Ownership transferred to DuplexConnection
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                        catch (UnauthorizedAccessException) { }
+                        catch (TimeoutException) { }
+                        catch (Exception ex)
+                        {
+                            Trace.TraceWarning($"[ClusterCoordinator] Accept handshake warning: {ex.Message}");
+                        }
+                        finally
+                        {
+                            if (!gateReleased)
+                            {
+                                _handshakeGate.Release();
+                            }
+
+                            if (securePipe != null)
+                            {
+                                await securePipe.DisposeAsync().ConfigureAwait(false);
+                            }
+                        }
+                    });
                 }
-
-                var authState = new ConnectionAuthState
+                else
                 {
-                    ConnectionKey = tempId,
-                    RemoteEndPoint = socket.RemoteEndPoint
-                };
-                DuplexConnection? connection = null;
-                connection = new DuplexConnection(
-                    tempId,
-                    pipe,
-                    socket,
-                    unsolicitedFrameHandler: frame => HandleInboundFrameAsync(connection!, authState, frame));
+                    var pipe = new SocketDuplexPipe(socket);
+                    Guid tempId = Guid.NewGuid();
+                    if (socket.RemoteEndPoint != null)
+                    {
+                        _workerEndPoints[tempId] = socket.RemoteEndPoint;
+                    }
 
-                _workerConnections[tempId] = connection;
-                connection.Start();
+                    var authState = new ConnectionAuthState
+                    {
+                        ConnectionKey = tempId,
+                        RemoteEndPoint = socket.RemoteEndPoint
+                    };
+                    DuplexConnection? connection = null;
+                    connection = new DuplexConnection(
+                        tempId,
+                        pipe,
+                        socket,
+                        unsolicitedFrameHandler: frame => HandleInboundFrameAsync(connection!, authState, frame));
+
+                    _workerConnections[tempId] = connection;
+                    connection.Start();
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex)
@@ -1104,6 +1206,7 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
         _jobPartitionLocations.Clear();
 
         _membershipManager.Dispose();
+        _authContext?.Dispose();
         _cts.Dispose();
     }
 
@@ -1146,6 +1249,7 @@ public sealed class ClusterCoordinator : IAsyncDisposable, IDisposable
         _jobPartitionLocations.Clear();
 
         _membershipManager.Dispose();
+        _authContext?.Dispose();
         _cts.Dispose();
     }
 }

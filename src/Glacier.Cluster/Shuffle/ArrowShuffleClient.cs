@@ -13,6 +13,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Glacier.Cluster.Protocol;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Transport;
 using Glacier.Polaris;
 using Glacier.Polaris.IO;
@@ -100,6 +101,10 @@ public sealed class ArrowShuffleClient : IArrowShuffleClient
     private readonly DuplexConnectionPool? _connectionPool;
     private readonly Func<Guid, EndPoint>? _nodeAddressResolver;
     private readonly string? _clusterSecret;
+    private readonly bool _requireEncryptedTransport;
+    private readonly PqcTransportOptions? _transportOptions;
+    private readonly PqcClusterAuthContext? _authContext;
+    private readonly bool _ownsAuthContext;
     private readonly ConcurrentDictionary<ulong, PartitionFetchSession> _activeSessions = new();
     private readonly ConcurrentDictionary<ulong, TaskCompletionSource<bool>> _pendingAuths = new();
     private readonly ConcurrentDictionary<PipeReader, Task> _receiverLoops = new();
@@ -113,11 +118,55 @@ public sealed class ArrowShuffleClient : IArrowShuffleClient
     public ArrowShuffleClient(
         DuplexConnectionPool? connectionPool = null,
         Func<Guid, EndPoint>? nodeAddressResolver = null,
-        string? clusterSecret = null)
+        string? clusterSecret = null,
+        bool requireEncryptedTransport = false,
+        ClusterSecretKdfMode secretKdfMode = ClusterSecretKdfMode.Argon2idPrecomputed,
+        PqcTransportOptions? transportOptions = null)
+        : this(
+            connectionPool,
+            nodeAddressResolver,
+            clusterSecret,
+            requireEncryptedTransport,
+            secretKdfMode,
+            transportOptions,
+            sharedAuthContext: null)
+    {
+    }
+
+    internal ArrowShuffleClient(
+        DuplexConnectionPool? connectionPool,
+        Func<Guid, EndPoint>? nodeAddressResolver,
+        string? clusterSecret,
+        bool requireEncryptedTransport,
+        ClusterSecretKdfMode secretKdfMode,
+        PqcTransportOptions? transportOptions,
+        PqcClusterAuthContext? sharedAuthContext)
     {
         _connectionPool = connectionPool;
         _nodeAddressResolver = nodeAddressResolver;
         _clusterSecret = clusterSecret;
+        _requireEncryptedTransport = requireEncryptedTransport;
+        _transportOptions = transportOptions;
+
+        if (sharedAuthContext != null)
+        {
+            if (requireEncryptedTransport && string.IsNullOrWhiteSpace(clusterSecret))
+            {
+                throw new ArgumentException("RequireEncryptedTransport requires a non-empty ClusterSecret.", nameof(clusterSecret));
+            }
+            _authContext = sharedAuthContext;
+            _ownsAuthContext = false;
+        }
+        else
+        {
+            _authContext = PqcClusterAuthContext.CreateForNode(
+                clusterSecret,
+                requireEncryptedTransport,
+                secretKdfMode,
+                transportOptions,
+                nameof(clusterSecret));
+            _ownsAuthContext = _authContext != null;
+        }
     }
 
     private SemaphoreSlim GetWriteLock(PipeWriter writer) =>
@@ -192,6 +241,10 @@ public sealed class ArrowShuffleClient : IArrowShuffleClient
     {
         ArgumentNullException.ThrowIfNull(pipe);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _isDisposed) != 0, this);
+        if (_requireEncryptedTransport && pipe is not PqcClusterTransport)
+        {
+            throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+        }
 
         EnsureReceiverLoopRunning(pipe);
         await EnsureAuthenticatedAsync(pipe, cancellationToken).ConfigureAwait(false);
@@ -323,9 +376,21 @@ public sealed class ArrowShuffleClient : IArrowShuffleClient
         socket.SendTimeout = 120_000;
 
         await socket.ConnectAsync(targetAddress, shufflePort, cancellationToken).ConfigureAwait(false);
-        await using var pipe = new SocketDuplexPipe(socket);
+        var rawPipe = new SocketDuplexPipe(socket);
+        if (_authContext != null)
+        {
+            await using PqcClusterTransport securePipe = await PqcClusterTransport.ConnectAsync(
+                rawPipe,
+                _authContext,
+                _transportOptions,
+                cancellationToken).ConfigureAwait(false);
+            return await FetchPartitionAsync(securePipe, jobId, stageId, partitionId, cancellationToken).ConfigureAwait(false);
+        }
 
-        return await FetchPartitionAsync(pipe, jobId, stageId, partitionId, cancellationToken).ConfigureAwait(false);
+        await using (rawPipe)
+        {
+            return await FetchPartitionAsync(rawPipe, jobId, stageId, partitionId, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -657,6 +722,10 @@ public sealed class ArrowShuffleClient : IArrowShuffleClient
         }
         _pendingAuths.Clear();
 
+        if (_ownsAuthContext)
+        {
+            _authContext?.Dispose();
+        }
         _cts.Dispose();
     }
 }

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Glacier.Cluster.Protocol;
 using Glacier.Cluster.Scheduler;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Shuffle;
 
 /// <summary>
@@ -23,6 +24,7 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
     private readonly ArrowShuffleServer _shuffleServer;
     private readonly IArrowShuffleClient _shuffleClient;
     private readonly TaskExecutor _taskExecutor;
+    private readonly PqcClusterAuthContext? _authContext;
     private readonly CancellationTokenSource _cts = new();
 
     private NodeHardwareProfile _profile;
@@ -58,15 +60,35 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
             spillManager = _ownedSpillManager;
         }
 
+        _authContext = PqcClusterAuthContext.CreateForNode(
+            _options.ClusterSecret,
+            _options.RequireEncryptedTransport,
+            _options.SecretKdfMode,
+            _options.TransportOptions,
+            nameof(options));
+
         _partitionStore = partitionStore ?? new LocalPartitionStore(_profile.NodeId);
         _shuffleServer = new ArrowShuffleServer(
             null,
             _partitionStore,
             spillManager,
             port: _options.ShufflePort,
-            clusterSecret: _options.ClusterSecret);
+            creditManager: null,
+            clusterSecret: _options.ClusterSecret,
+            enableCompression: false,
+            requireEncryptedTransport: _options.RequireEncryptedTransport,
+            secretKdfMode: _options.SecretKdfMode,
+            transportOptions: _options.TransportOptions,
+            sharedAuthContext: _authContext);
 
-        _shuffleClient = _options.ShuffleClient ?? new ArrowShuffleClient(clusterSecret: _options.ClusterSecret);
+        _shuffleClient = _options.ShuffleClient ?? new ArrowShuffleClient(
+            connectionPool: null,
+            nodeAddressResolver: null,
+            clusterSecret: _options.ClusterSecret,
+            requireEncryptedTransport: _options.RequireEncryptedTransport,
+            secretKdfMode: _options.SecretKdfMode,
+            transportOptions: _options.TransportOptions,
+            sharedAuthContext: _authContext);
         _taskExecutor = new TaskExecutor(
             _profile.NodeId,
             _partitionStore,
@@ -87,6 +109,10 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
         // 2. Establish Connection to Coordinator
         if (inProcessCoordinatorPipe != null)
         {
+            if (_options.RequireEncryptedTransport && inProcessCoordinatorPipe is not PqcClusterTransport)
+            {
+                throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+            }
             _coordinatorConnection = new DuplexConnection(
                 Guid.Empty,
                 inProcessCoordinatorPipe,
@@ -97,11 +123,14 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
             socket.NoDelay = true;
             await socket.ConnectAsync(_options.CoordinatorEndPoint, cancellationToken).ConfigureAwait(false);
-            var pipe = new SocketDuplexPipe(socket);
+            IDuplexPipe rawPipe = new SocketDuplexPipe(socket);
+            IDuplexPipe pipe = _authContext != null
+                ? await PqcClusterTransport.ConnectAsync(rawPipe, _authContext, _options.TransportOptions, cancellationToken).ConfigureAwait(false)
+                : rawPipe;
             _coordinatorConnection = new DuplexConnection(
                 Guid.Empty,
                 pipe,
-                socket,
+                pipe is PqcClusterTransport ? null : socket,
                 unsolicitedFrameHandler: HandleInboundCoordinatorFrameAsync);
         }
 
@@ -222,6 +251,7 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
         {
             await _ownedSpillManager.DisposeAsync().ConfigureAwait(false);
         }
+        _authContext?.Dispose();
         _cts.Dispose();
     }
 
@@ -236,6 +266,7 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
         _taskExecutor.Dispose();
         _partitionStore.Dispose();
         _ownedSpillManager?.Dispose();
+        _authContext?.Dispose();
         _cts.Dispose();
     }
 }

@@ -14,6 +14,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Glacier.Cluster.Protocol;
+using Glacier.Cluster.Security;
 using Glacier.Cluster.Transport;
 
 /// <summary>
@@ -29,6 +30,11 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
     private readonly FlowControlCreditManager? _creditManager;
     private readonly byte[]? _expectedSecretHash;
     private readonly bool _enableCompression;
+    private readonly bool _requireEncryptedTransport;
+    private readonly PqcTransportOptions? _transportOptions;
+    private readonly PqcClusterAuthContext? _authContext;
+    private readonly bool _ownsAuthContext;
+    private readonly SemaphoreSlim _handshakeGate = new(PqcClusterTransport.MaxConcurrentPreAuthHandshakes, PqcClusterTransport.MaxConcurrentPreAuthHandshakes);
     private readonly ushort _requestedPort;
     private ushort _actualPort;
     private TcpListener? _listener;
@@ -46,7 +52,37 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
         ushort port = 0,
         FlowControlCreditManager? creditManager = null,
         string? clusterSecret = null,
-        bool enableCompression = false)
+        bool enableCompression = false,
+        bool requireEncryptedTransport = false,
+        ClusterSecretKdfMode secretKdfMode = ClusterSecretKdfMode.Argon2idPrecomputed,
+        PqcTransportOptions? transportOptions = null)
+        : this(
+            dataExchange,
+            partitionStore,
+            spillManager,
+            port,
+            creditManager,
+            clusterSecret,
+            enableCompression,
+            requireEncryptedTransport,
+            secretKdfMode,
+            transportOptions,
+            sharedAuthContext: null)
+    {
+    }
+
+    internal ArrowShuffleServer(
+        IShuffleDataExchange? dataExchange,
+        LocalPartitionStore partitionStore,
+        IDiskSpillManager? spillManager,
+        ushort port,
+        FlowControlCreditManager? creditManager,
+        string? clusterSecret,
+        bool enableCompression,
+        bool requireEncryptedTransport,
+        ClusterSecretKdfMode secretKdfMode,
+        PqcTransportOptions? transportOptions,
+        PqcClusterAuthContext? sharedAuthContext)
     {
         _dataExchange = dataExchange;
         _partitionStore = partitionStore ?? throw new ArgumentNullException(nameof(partitionStore));
@@ -55,9 +91,31 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
         _actualPort = port;
         _creditManager = creditManager;
         _enableCompression = enableCompression;
+        _requireEncryptedTransport = requireEncryptedTransport;
+        _transportOptions = transportOptions;
         _expectedSecretHash = string.IsNullOrEmpty(clusterSecret)
             ? null
             : SHA256.HashData(Encoding.UTF8.GetBytes(clusterSecret));
+
+        if (sharedAuthContext != null)
+        {
+            if (requireEncryptedTransport && string.IsNullOrWhiteSpace(clusterSecret))
+            {
+                throw new ArgumentException("RequireEncryptedTransport requires a non-empty ClusterSecret.", nameof(clusterSecret));
+            }
+            _authContext = sharedAuthContext;
+            _ownsAuthContext = false;
+        }
+        else
+        {
+            _authContext = PqcClusterAuthContext.CreateForNode(
+                clusterSecret,
+                requireEncryptedTransport,
+                secretKdfMode,
+                transportOptions,
+                nameof(clusterSecret));
+            _ownsAuthContext = _authContext != null;
+        }
     }
 
     /// <summary>
@@ -100,11 +158,59 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
                 socket.ReceiveTimeout = 120_000;
                 socket.SendTimeout = 120_000;
 
-                _ = Task.Run(async () =>
+                if (_authContext != null)
                 {
-                    await using var pipe = new SocketDuplexPipe(socket);
-                    await ProcessConnectionAsync(pipe, ct).ConfigureAwait(false);
-                }, ct);
+                    if (!_handshakeGate.Wait(0))
+                    {
+                        try { socket.Dispose(); } catch { }
+                        continue;
+                    }
+
+                    _ = Task.Run(async () =>
+                    {
+                        PqcClusterTransport? securePipe = null;
+                        bool gateReleased = false;
+                        try
+                        {
+                            var rawPipe = new SocketDuplexPipe(socket);
+                            securePipe = await PqcClusterTransport.AcceptAsync(rawPipe, _authContext, _transportOptions, ct).ConfigureAwait(false);
+                            _handshakeGate.Release();
+                            gateReleased = true;
+                            await ProcessConnectionAsync(securePipe, ct).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                        catch (UnauthorizedAccessException) { }
+                        catch (TimeoutException) { }
+                        catch (Exception ex)
+                        {
+                            Trace.TraceWarning($"[ArrowShuffleServer] Connection handshake/read warning: {ex.Message}");
+                        }
+                        finally
+                        {
+                            if (!gateReleased)
+                            {
+                                _handshakeGate.Release();
+                            }
+
+                            if (securePipe != null)
+                            {
+                                await securePipe.DisposeAsync().ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                try { socket.Dispose(); } catch { }
+                            }
+                        }
+                    });
+                }
+                else
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        await using var pipe = new SocketDuplexPipe(socket);
+                        await ProcessConnectionAsync(pipe, ct).ConfigureAwait(false);
+                    }, ct);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -166,6 +272,10 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
     public async Task ProcessConnectionAsync(IDuplexPipe pipe, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(pipe);
+        if (_requireEncryptedTransport && pipe is not PqcClusterTransport)
+        {
+            throw new UnauthorizedAccessException("Encrypted PqcClusterTransport is required.");
+        }
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, cancellationToken);
         var ct = linkedCts.Token;
@@ -666,6 +776,10 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
             return;
 
         await StopAsync().ConfigureAwait(false);
+        if (_ownsAuthContext)
+        {
+            _authContext?.Dispose();
+        }
         _cts.Dispose();
     }
 
@@ -676,6 +790,10 @@ public sealed class ArrowShuffleServer : IAsyncDisposable, IDisposable
 
         _cts.Cancel();
         _listener?.Stop();
+        if (_ownsAuthContext)
+        {
+            _authContext?.Dispose();
+        }
         _cts.Dispose();
     }
 }
