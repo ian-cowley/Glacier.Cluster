@@ -14,7 +14,7 @@
 
     <!-- NuGet Package Metadata -->
     <PackageId>Glacier.Cluster</PackageId>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <PackageReleaseNotes>v1.4.0: Add post-quantum HybridKem (ML-KEM-1024 + HQC-256) authenticated AES-256-GCM transport (PqcClusterTransport) across coordinator, worker, and shuffle pipes with Argon2id/BLAKE3 root key derivation and fail-closed RequireEncryptedTransport support.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>
