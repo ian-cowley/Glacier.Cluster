@@ -2,6 +2,10 @@
 
 All notable changes to `Glacier.Cluster` are documented here.
 
+## v1.4.3
+
+- Aligned `Glacier.Inference` `1.12.0` dependency.
+
 ## v1.4.2
 
 - Aligned `Glacier.Codec` (`1.6.0`), `Glacier.Inference` (`1.11.0`), and `Glacier.Polaris` (`1.2.7`) package dependencies.
