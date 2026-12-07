@@ -14,8 +14,8 @@
 
     <!-- NuGet Package Metadata -->
     <PackageId>Glacier.Cluster</PackageId>
-    <Version>1.4.2</Version>
-    <PackageReleaseNotes>v1.4.2: Aligned Glacier.Codec 1.6.0, Glacier.Inference 1.11.0, and Glacier.Polaris 1.2.7 dependencies.</PackageReleaseNotes>
+    <Version>1.4.3</Version>
+    <PackageReleaseNotes>v1.4.3: Aligned Glacier.Inference 1.12.0 dependency.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>
     <Description>Pure C# .NET 10 distributed computing fabric, dynamic DAG scheduler, zero-allocation Pipelines wire protocol, multiplexed P2P Arrow IPC shuffle bus, and heterogeneous hardware task placement.</Description>
