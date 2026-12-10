@@ -2,12 +2,12 @@
 
 # Glacier.Cluster
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)](https://dotnet.microsoft.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
+[![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![AOT Compatible](https://img.shields.io/badge/Native%20AOT-IsAotCompatible-success.svg)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
-[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-66fcf1.svg)](https://glaciersoftware.dev/)
+[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 
-`Glacier.Cluster` is a distributed compute runtime, DAG scheduler, and multi-node pipeline library for .NET 10. It connects worker processes over `System.IO.Pipelines` framing to run distributed `Glacier.Polaris` queries, Ring AllReduce collectives, and multi-stage model inference.
+`Glacier.Cluster` is a distributed compute runtime, DAG scheduler, and multi-node pipeline library for .NET 10+. It connects worker processes over `System.IO.Pipelines` framing to run distributed `Glacier.Polaris` queries, Ring AllReduce collectives, and multi-stage model inference.
 
 It targets distributed .NET services that need typed binary protocols, Arrow IPC partition shuffles, failure detection, and in-memory multi-node fault simulation under Native AOT without JVM or C++ runtime dependencies.
 
