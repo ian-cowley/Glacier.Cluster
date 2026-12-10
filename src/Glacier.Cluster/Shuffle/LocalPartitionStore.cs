@@ -241,11 +241,27 @@ public sealed class LocalPartitionStore : IDisposable
             string? spillPath = entry.SpillFilePath;
             if (spillPath == null || !File.Exists(spillPath))
             {
+                if (entry.TryRetainBuffer(out var racedBeforeRead) && racedBeforeRead != null)
+                {
+                    return racedBeforeRead;
+                }
                 throw new FileNotFoundException($"Spilled partition file for {key} was not found on disk.", spillPath);
             }
 
             // Reload partition into unmanaged 64-byte aligned memory
-            var reloaded = await ReloadFromDiskAsync(spillPath, cancellationToken).ConfigureAwait(false);
+            RefCountedPartitionBuffer reloaded;
+            try
+            {
+                reloaded = await ReloadFromDiskAsync(spillPath, cancellationToken).ConfigureAwait(false);
+            }
+            catch (FileNotFoundException)
+            {
+                if (entry.TryRetainBuffer(out var racedDuringRead) && racedDuringRead != null)
+                {
+                    return racedDuringRead;
+                }
+                throw;
+            }
             if (entry.TryTransitionToInMemory(reloaded))
             {
                 Interlocked.Add(ref _totalInMemoryBytes, reloaded.ByteLength);
