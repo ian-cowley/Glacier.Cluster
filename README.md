@@ -81,7 +81,7 @@ See [docs/benchmarks.md](docs/benchmarks.md) for full `PqcClusterTransport` thro
 | **[Glacier.Polaris](https://github.com/ian-cowley/Glacier.Polaris)** | Powers `DistributedDataFrame` partition queries and lazy logical plans |
 | **[Glacier.Formats](https://github.com/ian-cowley/Glacier.Formats)** | Supplies zero-copy Arrow IPC and Parquet partition serialization |
 | **[Glacier.Codec](https://github.com/ian-cowley/Glacier.Codec)** | Provides `ML-KEM-1024 + HQC-256`, `Argon2id`, `BLAKE3`, and `AES-256-GCM` primitives |
-| **[Glacier.Inference.Distributed](https://github.com/ian-cowley/Glacier.Inference.Distributed)** | Heterogeneous cluster pipeline inference and quantized activation transport |
+| **[Glacier.Inference](https://github.com/ian-cowley/Glacier.Inference)** | Local and multi-GPU LLM execution engine pairing with `Glacier.Cluster` pipeline stages |
 
 ## Credits & Support
 
