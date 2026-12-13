@@ -7,6 +7,16 @@
 ## 1. Component Overview
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart TD
     Coord["ClusterCoordinator\n(MembershipManager + TwoPhaseScheduler + StageCompiler)"] -->|"GCLU over PqcClusterTransport\n(ML-KEM-1024+HQC-256 / AES-256-GCM)"| Worker["ClusterWorker\n(TaskExecutor + NodeHardwareProfile)"]
     Coord -. "Active/Standby" .-> Ledger["ActiveStandbyConsensusLedger"]
@@ -37,4 +47,4 @@ When `ClusterSecret` is set, physical sockets across `ClusterCoordinator`, `Clus
 
 - **First-Party Arrow IPC:** `ArrowIpcStreamSerializer` and `ArrowIpcZeroCopyReader` encode and slice `Glacier.Polaris` partitions directly via `Glacier.Formats` with zero external Arrow packages.
 - **Bounded Memory & Spill:** `RefCountedPartitionBuffer` manages 64-byte aligned unmanaged blocks with atomic retain/release counts, `FlowControlCreditManager` backpressures senders, and `DiskSpillManager` evicts cold partitions to temporary NVMe storage.
-- **Ring AllReduce (`RingAllReduceCoordinator`):** Orders peers by subnet (`OrderNodesTopologyAware`) and performs scatter-reduce plus allgather with bus bandwidth $\frac{2(N - 1)}{N} \cdot \frac{S}{T}$.
+- **Ring AllReduce (`RingAllReduceCoordinator`):** Orders peers by subnet (`OrderNodesTopologyAware`) and runs scatter-reduce plus allgather with bus bandwidth $\frac{2(N - 1)}{N} \cdot \frac{S}{T}$.

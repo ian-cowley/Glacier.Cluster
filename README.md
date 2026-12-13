@@ -4,20 +4,21 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
 [![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
-[![AOT Compatible](https://img.shields.io/badge/Native%20AOT-IsAotCompatible-success.svg)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
+[![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
 [![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
+[![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-06b6d4.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-`Glacier.Cluster` is a distributed compute runtime, DAG scheduler, and multi-node pipeline library for .NET 10+. It connects worker processes over `System.IO.Pipelines` framing to run distributed `Glacier.Polaris` queries, Ring AllReduce collectives, and multi-stage model inference.
+`Glacier.Cluster` is a distributed compute runtime, DAG scheduler, and multi-node pipeline library for `.NET 10+`.
 
-It targets distributed .NET services that need typed binary protocols, Arrow IPC partition shuffles, failure detection, and in-memory multi-node fault simulation under Native AOT without JVM or C++ runtime dependencies.
+It connects worker processes over `System.IO.Pipelines` framing and hybrid post-quantum encryption (`ML-KEM-1024 + HQC-256` with `AES-256-GCM`) to run distributed `Glacier.Polaris` queries, Arrow IPC partition shuffles, Ring AllReduce collectives, and multi-stage model inference under Native AOT with an in-memory multi-node fault simulator (`ClusterSimulator`).
 
-## Install
+![Glacier.Cluster Architecture](assets/architecture.jpg)
+
+## Quick Start
 
 ```powershell
 dotnet add package Glacier.Cluster
 ```
-
-## Quick Start
 
 ```csharp
 using System.Net;
@@ -43,50 +44,52 @@ await using var worker = new ClusterWorker(new ClusterWorkerOptions
 });
 await worker.StartAsync();
 
-// Execute a distributed query plan across registered worker partitions:
 using var ddf = DistributedDataFrameFactory.FromPartitions(partitions);
-var summary = await ddf
-    .Filter("age > 30")
-    .Select("dept", "salary")
-    .GroupBy("dept")
-    .Sum("salary")
-    .CollectAsync();
+var summary = await ddf.Filter("age > 30").Select("dept", "salary").GroupBy("dept").Sum("salary").CollectAsync();
 ```
 
-## What You Can Do
-
-- **Encrypt cluster sockets with Hybrid PQC (`PqcClusterTransport`):** Protect coordinator, worker, Arrow shuffle, and `DuplexConnectionPool` sockets with ephemeral `ML-KEM-1024 + HQC-256` key exchange, precomputed `Argon2id` (default) or `Blake3HighEntropy` root keys (`PqcClusterAuthContext`), `BLAKE3` transcript binding, `AES-256-GCM` framed records, and opt-in `RequireEncryptedTransport` fail-closed enforcement.
-- **Coordinate worker nodes (`ClusterCoordinator` & `ClusterWorker`):** Authenticate joins with constant-time SHA-256 `ClusterSecret` comparison, probe worker CPU/SIMD/GPU capabilities (`NodeHardwareProfile.ProbeLocal`), and track liveness via `PhiAccrualFailureDetector`.
-- **Schedule hardware-aware DAGs (`TwoPhaseScheduler` & `StageCompiler`):** Filter nodes by memory and accelerator capability, score affinity across queue depth and SIMD tier, and hash-route partitions with XXHash3 Lemire reduction.
-- **Shuffle Arrow IPC partitions (`ArrowShuffleServer` & `ArrowShuffleClient`):** Stream `Glacier.Formats` / `Glacier.Polaris` batches across workers with 64-byte aligned reference-counted buffers, credit-based flow control, and `DiskSpillManager`.
-- **Run distributed queries & collectives (`DistributedDataFrame`, `DistributedKMeans`, `RingAllReduceCoordinator`):** Run `Filter`, `Select`, `GroupBy`, `Join`, `Repartition`, K-Means fitting, and ring scatter-reduce / allgather across physical sockets or the in-memory `ClusterSimulator`.
-- **Pipeline inference across nodes (`DistributedPipelineCoordinator` & `DistributedClusterSession`):** Balance transformer layers across heterogeneous GPUs and warm CPU expert pools (`ClusterResourcePlanner`, `HeterogeneousLoadBalancer`, `SpeculativeOverlapCoordinator`).
-
-## Benchmarks
+## Highlights
 
 Measured in `Release` (`net10.0`, Windows 11, AMD Ryzen AI 9 HX 370) for `PqcClusterTransport`:
 
-- `PqcClusterAuthContext`: `170.45 ms` one-time startup (`Argon2id` `64 MiB`, `t=3`, `p=4`, `0` per-connection KDF cost) or `1.211 us/init` (`Blake3HighEntropy`).
-- `ML-KEM-1024 + HQC-256` handshake: `5.312 ms` (in-memory pipe) / `5.412 ms` (TCP loopback).
-- `AES-256-GCM` record stream (`1 MiB` records): `1,740.7 MiB/s` (`14.60 Gbps`) in-memory / `589.4 MiB/s` (`4.94 Gbps`) TCP loopback.
+| Capability / Benchmark | Scope / Mechanics | Measured Result / Notes | Key Types |
+| :--- | :--- | :--- | :--- |
+| **Hybrid PQC Transport** | `ML-KEM-1024 + HQC-256` + `Argon2id` + `AES-256-GCM` | **5.312 ms** pipe / **5.412 ms** TCP handshake; **1,740.7 MiB/s** (`1 MiB` records) | `PqcClusterTransport`, `PqcClusterAuthContext` |
+| **Worker Coordination & Faults** | SHA-256 secret check + hardware probing + Phi accrual | `HeartbeatAuditInterval = 500ms`; deterministic `ClusterSimulator` | `ClusterCoordinator`, `ClusterWorker`, `PhiAccrualFailureDetector` |
+| **Hardware-Aware DAG Scheduling** | Capability filter + queue/SIMD affinity + XXHash3 | Lemire fast range reduction + active/standby consensus replication | `TwoPhaseScheduler`, `StageCompiler`, `PartitionRouter` |
+| **Zero-Copy Arrow IPC Shuffle** | 64B-aligned ref-counted buffers + credit flow | `DiskSpillManager` NVMe spill over `Glacier.Formats` | `ArrowShuffleServer`, `ArrowShuffleClient` |
+| **Distributed Queries & Inference** | `DistributedDataFrame`, K-Means, Ring AllReduce, MoE stages | `ClusterResourcePlanner` + `SpeculativeOverlapCoordinator` | `DistributedDataFrame`, `RingAllReduceCoordinator` |
 
-See [docs/benchmarks.md](docs/benchmarks.md) for full tables and reproduction details.
+See [docs/benchmarks.md](docs/benchmarks.md) for full `PqcClusterTransport` throughput tables and `Blake3HighEntropy` KDF timings.
 
-## Platform & Compatibility
+## Go Deeper
 
-`Glacier.Cluster` targets `.NET 10` (`net10.0`) with `<IsAotCompatible>true</IsAotCompatible>`, `<EnableTrimAnalyzer>true</EnableTrimAnalyzer>`, and source-generated `ClusterJsonContext`.
+- [Getting Started Tutorial](docs/tutorials/01_getting_started.md) — start a coordinator/worker pair and run the simulator test suite
+- [User Manual](docs/manual.md) — `PqcClusterTransport`, scheduler, Arrow IPC shuffle, `DistributedDataFrame`, and `ClusterSimulator`
+- [Distributed Inference Manual](docs/manual/distributed-inference.md) — stage workers, heterogeneous load balancing, and pipeline execution
+- [PQC Transport Spec](docs/pqc-transport-spec.md) — `GCPQ` handshake wire layout, `Argon2id` bounds, and `AES-256-GCM` record framing
+- [Architecture](docs/architecture.md) & [Benchmarks](docs/benchmarks.md) — `GCLU` wire framing, failure detection, and Release measurements
+- [Changelog](CHANGELOG.md) — release history (`v1.4.3`)
 
-## Documentation
+## Part of the Glacier Ecosystem
 
-- [User Manual](docs/manual.md) — Coordinator/worker setup, `PqcClusterTransport`, scheduler, Arrow IPC shuffle, `DistributedDataFrame`, Ring AllReduce, and `ClusterSimulator`
-- [Distributed Inference Manual](docs/manual/distributed-inference.md) — Stage workers, heterogeneous load balancing, dynamic calibration, and speculative pipeline execution
-- [PQC Transport Spec](docs/pqc-transport-spec.md) — `ML-KEM-1024 + HQC-256`, `Argon2id`, `BLAKE3` transcript binding, and `AES-256-GCM` record framing
-- [Architecture](docs/architecture.md) — `GCLU` wire framing, PQC encryption layer, two-phase scheduling, active-standby ledger, failure detection, and shuffle memory model
-- [Benchmarks](docs/benchmarks.md) — Workstation specs and empirical `PqcClusterTransport` Release measurements
-- [Changelog](CHANGELOG.md) — Version history (`v1.4.3`)
+`Glacier.Cluster` scales data, cryptography, and inference across the [Glacier Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem):
 
-## License & Credits
+| Repository | Integration |
+| :--- | :--- |
+| **[Glacier.Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem)** | Catalog, Rosetta Stone, architecture blueprint, and multi-package tutorials across all Glacier repos |
+| **[Glacier.Polaris](https://github.com/ian-cowley/Glacier.Polaris)** | Powers `DistributedDataFrame` partition queries and lazy logical plans |
+| **[Glacier.Formats](https://github.com/ian-cowley/Glacier.Formats)** | Supplies zero-copy Arrow IPC and Parquet partition serialization |
+| **[Glacier.Codec](https://github.com/ian-cowley/Glacier.Codec)** | Provides `ML-KEM-1024 + HQC-256`, `Argon2id`, `BLAKE3`, and `AES-256-GCM` primitives |
+| **[Glacier.Inference.Distributed](https://github.com/ian-cowley/Glacier.Inference.Distributed)** | Heterogeneous cluster pipeline inference and quantized activation transport |
 
-Licensed under the [MIT License](LICENSE).
+## Credits & Support
 
-Developed by Ian Cowley, Antigravity (Google DeepMind) and Claude.
+Created by **Ian Cowley** — **[Glacier Software](https://glaciersoftware.dev/)** · MIT License ([LICENSE](LICENSE))
+
+Developed by Ian Cowley, Antigravity (Google DeepMind), and Claude.
+
+- **Website & Docs:** [glaciersoftware.dev](https://glaciersoftware.dev/)
+- **All Repositories:** [github.com/ian-cowley](https://github.com/ian-cowley)
+- **GitHub Sponsors:** [github.com/sponsors/ian-cowley](https://github.com/sponsors/ian-cowley)
+- **Buy Me a Coffee:** [buymeacoffee.com/glaciersoftware](https://buymeacoffee.com/glaciersoftware)

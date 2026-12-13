@@ -11,7 +11,7 @@
 `Glacier.Cluster` multiplexes coordinator control/consensus frames and high-throughput Arrow IPC shuffle streams over `IDuplexPipe` (`SocketDuplexPipe` on physical TCP sockets, `PairDuplexPipe` / `InMemoryShuffleBus` in simulators).
 
 ### Activation & Backward-Compatible In-Process Testing
-1. **Non-Empty `ClusterSecret` (Default Encrypted Socket Transport):** Whenever `ClusterSecret` is non-empty, ALL physical socket connections across `ClusterCoordinator` (worker accept & peer consensus replication), `ClusterWorker`, `ArrowShuffleServer`, `ArrowShuffleClient`, and `DuplexConnectionPool` MUST perform the `PqcClusterTransport` ephemeral **`HybridKem.MlKem1024Hqc256`** handshake and wrap `SocketDuplexPipe` inside an authenticated, encrypted `PqcClusterTransport : IDuplexPipe`.
+1. **Non-Empty `ClusterSecret` (Default Encrypted Socket Transport):** Whenever `ClusterSecret` is non-empty, ALL physical socket connections across `ClusterCoordinator` (worker accept & peer consensus replication), `ClusterWorker`, `ArrowShuffleServer`, `ArrowShuffleClient`, and `DuplexConnectionPool` MUST run the `PqcClusterTransport` ephemeral **`HybridKem.MlKem1024Hqc256`** handshake and wrap `SocketDuplexPipe` inside an authenticated, encrypted `PqcClusterTransport : IDuplexPipe`.
 2. **Secretless In-Process / Simulator Compatibility:** When `ClusterSecret` is empty AND `RequireEncryptedTransport == false`, in-process simulator tests (`ClusterSimulator`, `PairDuplexPipe`, `InMemoryShuffleBus`) and unconfigured local tests remain untouched.
 3. **Explicit Fail-Closed Guard (`RequireEncryptedTransport`):**
    - `ClusterCoordinatorOptions.RequireEncryptedTransport` (default `false`), `ClusterWorkerOptions.RequireEncryptedTransport` (default `false`), and `ArrowShuffleServer`/`ArrowShuffleClient` `requireEncryptedTransport` flag (default `false`).
@@ -29,7 +29,7 @@ Inside `<ItemGroup Condition="'$(_RootPackagesPropsLoaded)' != 'true'">`:
 ```xml
 <PackageVersion Include="Glacier.Codec" Version="1.3.0" />
 ```
-*(Uses `1.3.0` APIs only: `HybridKem.MlKem1024Hqc256`, `Argon2id`, `Blake3Hasher`, `Aes256GcmCipher`, `SecureMemory`, ensuring identical compilation locally and in standalone NuGet CI builds.)*
+*(Uses `1.3.0` APIs only: `HybridKem.MlKem1024Hqc256`, `Argon2id`, `Blake3Hasher`, `Aes256GcmCipher`, `SecureMemory`, keeping compilation identical locally and in standalone NuGet CI builds.)*
 
 ### 2.2 `Glacier.Cluster/src/Glacier.Cluster/Glacier.Cluster.csproj`
 - Bump `<Version>1.3.6</Version>` -> `<Version>1.4.0</Version>` and update `<PackageReleaseNotes>`.
