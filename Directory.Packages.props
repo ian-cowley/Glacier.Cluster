@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(_RootPackagesPropsLoaded)' != 'true'">
-    <PackageVersion Include="Glacier.Codec" Version="1.6.0" />
+    <PackageVersion Include="Glacier.Codec" Version="1.7.0" />
     <PackageVersion Include="Glacier.Formats" Version="1.0.1" />
     <PackageVersion Include="Glacier.Inference" Version="1.13.1" />
     <PackageVersion Include="Glacier.Polaris" Version="1.2.7" />
