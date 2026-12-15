@@ -2,6 +2,10 @@
 
 All notable changes to `Glacier.Cluster` are documented here.
 
+## v1.4.5 (2026-12-15)
+
+- Aligned `Glacier.Formats` (`2.0.0`) dependency.
+
 ## v1.4.4 (2026-12-09)
 
 - Aligned `Glacier.Inference` `1.13.1` dependency.
