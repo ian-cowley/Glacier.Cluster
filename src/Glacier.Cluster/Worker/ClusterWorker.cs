@@ -93,7 +93,9 @@ public sealed class ClusterWorker : IAsyncDisposable, IDisposable
             _profile.NodeId,
             _partitionStore,
             _shuffleClient,
-            maxConcurrency: _options.MaxConcurrentTasks > 0 ? _options.MaxConcurrentTasks : (int)_profile.CpuLogicalCores);
+            maxConcurrency: _options.MaxConcurrentTasks > 0 ? _options.MaxConcurrentTasks : (int)_profile.CpuLogicalCores,
+            allowedScanDirectories: _options.AllowedScanDirectories,
+            maxScanFileBytes: _options.MaxScanFileBytes);
     }
 
     public async Task StartAsync(

@@ -20,26 +20,63 @@ using Glacier.Polaris.Data;
 /// </summary>
 public sealed class TaskExecutor : IDisposable
 {
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static readonly HashSet<string> AllowedScanExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".parquet", ".csv", ".json", ".ndjson", ".arrow", ".ipc"
+    };
+
     private readonly Guid _localNodeId;
     private readonly LocalPartitionStore _partitionStore;
     private readonly IArrowShuffleClient _shuffleClient;
     private readonly SemaphoreSlim _concurrencySemaphore;
+    private readonly IReadOnlyList<string> _allowedScanDirectories;
+    private readonly long _maxScanFileBytes;
     private int _activeTaskCount;
     private int _isDisposed;
 
     public int ActiveTaskCount => Volatile.Read(ref _activeTaskCount);
     public Guid LocalNodeId => _localNodeId;
+    public IReadOnlyList<string> AllowedScanDirectories => _allowedScanDirectories;
+    public long MaxScanFileBytes => _maxScanFileBytes;
 
     public TaskExecutor(
         Guid localNodeId,
         LocalPartitionStore partitionStore,
         IArrowShuffleClient shuffleClient,
-        int maxConcurrency = 0)
+        int maxConcurrency = 0,
+        IReadOnlyList<string>? allowedScanDirectories = null,
+        long maxScanFileBytes = 256L * 1024L * 1024L)
     {
+        if (maxScanFileBytes <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxScanFileBytes), maxScanFileBytes, "MaxScanFileBytes must be positive.");
+        }
+
         _localNodeId = localNodeId;
         _partitionStore = partitionStore ?? throw new ArgumentNullException(nameof(partitionStore));
         _shuffleClient = shuffleClient ?? throw new ArgumentNullException(nameof(shuffleClient));
         _concurrencySemaphore = new SemaphoreSlim(maxConcurrency > 0 ? maxConcurrency : Environment.ProcessorCount);
+        _maxScanFileBytes = maxScanFileBytes;
+
+        if (allowedScanDirectories is { Count: > 0 })
+        {
+            var roots = new List<string>(allowedScanDirectories.Count);
+            foreach (string rawRoot in allowedScanDirectories)
+            {
+                if (!string.IsNullOrWhiteSpace(rawRoot))
+                {
+                    roots.Add(ResolveCanonicalDirectoryPath(rawRoot));
+                }
+            }
+            _allowedScanDirectories = roots;
+        }
+        else
+        {
+            _allowedScanDirectories = Array.Empty<string>();
+        }
     }
 
     public async Task<TaskStatusUpdateMessage> ExecuteTaskAsync(
@@ -398,7 +435,7 @@ public sealed class TaskExecutor : IDisposable
         return ExecuteFileScanAsync(partitionId, payload, cancellationToken);
     }
 
-    private static async ValueTask<(RefCountedPartitionBuffer Buffer, ulong RowCount)> ExecuteFileScanAsync(
+    private async ValueTask<(RefCountedPartitionBuffer Buffer, ulong RowCount)> ExecuteFileScanAsync(
         int partitionId,
         ReadOnlyMemory<byte> payload,
         CancellationToken cancellationToken)
@@ -414,20 +451,7 @@ public sealed class TaskExecutor : IDisposable
         string rawUri = parts.Count > 0 ? parts[0].Trim() : string.Empty;
         var filterPredicates = parts.Skip(1).Where(p => !string.IsNullOrEmpty(p)).ToList();
 
-        string localPath = rawUri;
-        if (rawUri.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&
-            Uri.TryCreate(rawUri, UriKind.Absolute, out var parsedUri) &&
-            parsedUri.IsFile)
-        {
-            localPath = parsedUri.LocalPath;
-        }
-
-        if (!System.IO.File.Exists(localPath))
-        {
-            throw new System.IO.FileNotFoundException(
-                $"Scan source '{rawUri}' was not found in registered cluster sources, local partition store, or filesystem.",
-                localPath);
-        }
+        string localPath = ValidateAndResolveScanFilePath(rawUri);
 
         var transientDfs = new List<DataFrame>();
         DataFrame? scannedDf = null;
@@ -489,12 +513,37 @@ public sealed class TaskExecutor : IDisposable
             {
                 scannedDf = DataFrame.ReadJson(localPath);
             }
+            else if (ext.Equals(".arrow", StringComparison.OrdinalIgnoreCase) || ext.Equals(".ipc", StringComparison.OrdinalIgnoreCase))
+            {
+                using var fs = new System.IO.FileStream(
+                    localPath,
+                    System.IO.FileMode.Open,
+                    System.IO.FileAccess.Read,
+                    System.IO.FileShare.Read,
+                    bufferSize: 65536,
+                    useAsync: true);
+                if (fs.Length > _maxScanFileBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"Scan source '{rawUri}' ({fs.Length} bytes) exceeds MaxScanFileBytes ({_maxScanFileBytes} bytes).");
+                }
+                int exactLen = checked((int)fs.Length);
+                using var tempBuf = RefCountedPartitionBuffer.Allocate(exactLen);
+                int offset = 0;
+                while (offset < exactLen)
+                {
+                    int read = await fs.ReadAsync(tempBuf.Memory.Slice(offset, exactLen - offset), cancellationToken).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        throw new System.IO.EndOfStreamException($"Unexpected EOF reading scan source '{rawUri}' at offset {offset}/{exactLen}.");
+                    }
+                    offset += read;
+                }
+                scannedDf = PolarisBridge.PartitionBufferToDataFrame(tempBuf, zeroCopy: false);
+            }
             else
             {
-                byte[] rawBytes = await System.IO.File.ReadAllBytesAsync(localPath, cancellationToken).ConfigureAwait(false);
-                using var tempBuf = RefCountedPartitionBuffer.Allocate(rawBytes.Length);
-                rawBytes.CopyTo(tempBuf.Span);
-                scannedDf = PolarisBridge.PartitionBufferToDataFrame(tempBuf, zeroCopy: false);
+                throw new UnauthorizedAccessException($"Scan source '{rawUri}' has disallowed extension '{ext}'.");
             }
 
             if (!rowGroupsAlreadyDistributed)
@@ -529,6 +578,170 @@ public sealed class TaskExecutor : IDisposable
             }
             scannedDf?.Dispose();
         }
+    }
+
+    internal string ValidateAndResolveScanFilePath(string rawUri)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri))
+        {
+            throw new InvalidOperationException("Scan operator requires a non-empty data source URI or file path.");
+        }
+
+        if (rawUri.IndexOf('\0') >= 0)
+        {
+            throw new UnauthorizedAccessException("Scan source URI contains invalid null character.");
+        }
+
+        string localPath = rawUri;
+        if (rawUri.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(rawUri, UriKind.Absolute, out var parsedUri) || !parsedUri.IsFile)
+            {
+                throw new UnauthorizedAccessException($"Scan source '{rawUri}' is not a valid file URI.");
+            }
+
+            if (!string.IsNullOrEmpty(parsedUri.Host) &&
+                !parsedUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) &&
+                !parsedUri.Host.Equals("127.0.0.1", StringComparison.Ordinal))
+            {
+                throw new UnauthorizedAccessException($"Remote UNC/file host '{parsedUri.Host}' is not allowed in scan source '{rawUri}'.");
+            }
+
+            localPath = parsedUri.LocalPath;
+        }
+
+        if (localPath.StartsWith(@"\\", StringComparison.Ordinal) || localPath.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw new UnauthorizedAccessException($"UNC network paths are not allowed in scan source '{rawUri}'.");
+        }
+
+        if (_allowedScanDirectories.Count == 0)
+        {
+            throw new UnauthorizedAccessException(
+                "Local file scan is disabled on this worker because AllowedScanDirectories is empty.");
+        }
+
+        string fullPath = System.IO.Path.GetFullPath(localPath);
+        if (!IsPathInsideAnyRoot(fullPath, _allowedScanDirectories))
+        {
+            throw new UnauthorizedAccessException(
+                $"Scan source '{rawUri}' resolves outside AllowedScanDirectories.");
+        }
+
+        string ext = System.IO.Path.GetExtension(fullPath);
+        if (string.IsNullOrEmpty(ext) || !AllowedScanExtensions.Contains(ext))
+        {
+            throw new UnauthorizedAccessException(
+                $"Scan source '{rawUri}' has disallowed extension '{ext}'. Allowed: .parquet, .csv, .json, .ndjson, .arrow, .ipc.");
+        }
+
+        if (!System.IO.File.Exists(fullPath))
+        {
+            throw new System.IO.FileNotFoundException(
+                $"Scan source '{rawUri}' was not found in registered cluster sources, local partition store, or AllowedScanDirectories.",
+                fullPath);
+        }
+
+        string canonicalPath = ResolveCanonicalFilePath(fullPath);
+        if (!IsPathInsideAnyRoot(canonicalPath, _allowedScanDirectories))
+        {
+            throw new UnauthorizedAccessException(
+                $"Scan source '{rawUri}' symlink/reparse target resolves outside AllowedScanDirectories.");
+        }
+
+        string canonicalExt = System.IO.Path.GetExtension(canonicalPath);
+        if (string.IsNullOrEmpty(canonicalExt) || !AllowedScanExtensions.Contains(canonicalExt))
+        {
+            throw new UnauthorizedAccessException(
+                $"Scan source '{rawUri}' target has disallowed extension '{canonicalExt}'.");
+        }
+
+        var fi = new System.IO.FileInfo(canonicalPath);
+        if (fi.Length > _maxScanFileBytes)
+        {
+            throw new InvalidOperationException(
+                $"Scan source '{rawUri}' ({fi.Length} bytes) exceeds MaxScanFileBytes ({_maxScanFileBytes} bytes).");
+        }
+
+        return canonicalPath;
+    }
+
+    private static string ResolveCanonicalDirectoryPath(string path)
+    {
+        string full = System.IO.Path.GetFullPath(path);
+        string resolved = ResolveCanonicalPathWithAncestors(full);
+        return System.IO.Path.TrimEndingDirectorySeparator(resolved) + System.IO.Path.DirectorySeparatorChar;
+    }
+
+    private static string ResolveCanonicalFilePath(string fullPath)
+    {
+        var fi = new System.IO.FileInfo(fullPath);
+        var target = fi.ResolveLinkTarget(returnFinalTarget: true);
+        string effective = target != null ? System.IO.Path.GetFullPath(target.FullName) : fullPath;
+        return ResolveCanonicalPathWithAncestors(effective);
+    }
+
+    private static string ResolveCanonicalPathWithAncestors(string fullPath)
+    {
+        string current = System.IO.Path.GetFullPath(fullPath);
+        var parts = new Stack<string>();
+        while (!string.IsNullOrEmpty(current))
+        {
+            string? parent = System.IO.Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, PathComparison))
+            {
+                break; // `current` is the filesystem/volume root (e.g. "C:\" or "/")
+            }
+
+            string name = System.IO.Path.GetFileName(current);
+            if (!string.IsNullOrEmpty(name))
+            {
+                parts.Push(name);
+            }
+            current = parent;
+        }
+
+        string resolved = current;
+        while (parts.Count > 0)
+        {
+            resolved = System.IO.Path.Combine(resolved, parts.Pop());
+            if (System.IO.File.Exists(resolved))
+            {
+                var fileTarget = new System.IO.FileInfo(resolved).ResolveLinkTarget(returnFinalTarget: true);
+                if (fileTarget != null)
+                {
+                    resolved = System.IO.Path.GetFullPath(fileTarget.FullName);
+                }
+            }
+            else if (System.IO.Directory.Exists(resolved))
+            {
+                string? dirParent = System.IO.Path.GetDirectoryName(resolved);
+                if (!string.IsNullOrEmpty(dirParent) && !string.Equals(dirParent, resolved, PathComparison))
+                {
+                    var dirTarget = new System.IO.DirectoryInfo(resolved).ResolveLinkTarget(returnFinalTarget: true);
+                    if (dirTarget != null)
+                    {
+                        resolved = System.IO.Path.GetFullPath(dirTarget.FullName);
+                    }
+                }
+            }
+        }
+
+        return System.IO.Path.GetFullPath(resolved);
+    }
+
+    private static bool IsPathInsideAnyRoot(string candidateFullPath, IReadOnlyList<string> canonicalRootsWithSep)
+    {
+        string normalizedCandidate = System.IO.Path.GetFullPath(candidateFullPath);
+        for (int i = 0; i < canonicalRootsWithSep.Count; i++)
+        {
+            string root = canonicalRootsWithSep[i];
+            if (normalizedCandidate.StartsWith(root, PathComparison))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     internal static DataFrame ApplyFusedOperators(DataFrame df, IEnumerable<string> operations, List<DataFrame>? transientDfs = null)

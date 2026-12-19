@@ -24,6 +24,18 @@ public sealed class ClusterWorkerOptions
     public string SpillDirectory { get; init; } = string.Empty;
 
     /// <summary>
+    /// Explicit allowlist of canonical local directories from which <see cref="TaskExecutor"/> may read
+    /// scan files (<c>file://</c> or local paths). Empty by default (denies arbitrary remote file scans).
+    /// </summary>
+    public string[] AllowedScanDirectories { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// Maximum allowed byte size of a single local file read by <see cref="TaskExecutor"/>.
+    /// Defaults to 256 MiB.
+    /// </summary>
+    public long MaxScanFileBytes { get; init; } = 256L * 1024L * 1024L;
+
+    /// <summary>
     /// Optional explicit hardware profile override. If null, probes local machine hardware.
     /// </summary>
     public NodeHardwareProfile? HardwareProfile { get; init; }
