@@ -768,7 +768,7 @@ public sealed class HardeningM35Tests
         byte[] wrappedNext = new byte[512];
         int wrapLen = ClusterUdpFrameReassembler.BuildSlice(
             wrappedNext, frameId: 65538, totalPackets: 1, packetIndex: 0,
-            totalPayloadBytes: (uint)bigFrame.Length, slicePayload: bigFrame.AsSpan(0, 100),
+            totalPayloadBytes: 100u, slicePayload: bigFrame.AsSpan(0, 100),
             flags: 0, fullFrameCrc32: ClusterCrc32.Compute(bigFrame.AsSpan(0, 100)));
         reassembler.ProcessDatagram(wrappedNext.AsSpan(0, wrapLen), out _);
         Assert.True(reassembler.NeedsResync);
@@ -832,9 +832,10 @@ public sealed class HardeningM35Tests
         // Now send slice 0 of frameId=100 (totalPackets=2, totalPayloadBytes=16, 8 bytes payload)
         byte[] smallSlice0 = new byte[8];
         Random.Shared.NextBytes(smallSlice0);
+        uint smallCrc = ClusterCrc32.Compute(smallSlice0);
         int s0Len = ClusterUdpFrameReassembler.BuildSlice(
             dg, frameId: 100, totalPackets: 2, packetIndex: 0,
-            totalPayloadBytes: 16, slicePayload: smallSlice0, flags: 0, fullFrameCrc32: 0);
+            totalPayloadBytes: 16, slicePayload: smallSlice0, flags: 0, fullFrameCrc32: smallCrc);
         Assert.Equal(ClusterUdpReassembleStatus.Pending, reassembler.ProcessDatagram(dg.AsSpan(0, s0Len), out _));
 
         // Conflicting slice 1 claiming totalPayloadBytes=10000 MUST be Ignored (neither throw nor falsely complete!)
@@ -842,7 +843,7 @@ public sealed class HardeningM35Tests
         Random.Shared.NextBytes(bogusSlice1);
         int s1BadLen = ClusterUdpFrameReassembler.BuildSlice(
             dg, frameId: 100, totalPackets: 2, packetIndex: 1,
-            totalPayloadBytes: 10000, slicePayload: bogusSlice1, flags: 0, fullFrameCrc32: 0);
+            totalPayloadBytes: 10000, slicePayload: bogusSlice1, flags: 0, fullFrameCrc32: smallCrc);
         Assert.Equal(ClusterUdpReassembleStatus.Ignored, reassembler.ProcessDatagram(dg.AsSpan(0, s1BadLen), out _));
 
         // 2. Verify TotalPackets, Flags, and PayloadCrc32 mismatches are Ignored and valid slice 1 still completes
