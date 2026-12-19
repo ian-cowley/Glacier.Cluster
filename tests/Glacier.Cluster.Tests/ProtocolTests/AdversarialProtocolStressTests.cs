@@ -431,13 +431,9 @@ public sealed class AdversarialProtocolStressTests
                 {
                     // Expected for invalid lengths / truncated payloads
                 }
-                catch (OverflowException)
+                catch (System.IO.InvalidDataException)
                 {
-                    // Expected if random noise yields negative array size
-                }
-                catch (OutOfMemoryException)
-                {
-                    // Expected if random noise yields absurdly huge array count
+                    // Expected for malformed payloads
                 }
                 catch (NotSupportedException)
                 {

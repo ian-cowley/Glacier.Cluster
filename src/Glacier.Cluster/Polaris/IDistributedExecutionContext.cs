@@ -854,12 +854,8 @@ public sealed class InMemoryDistributedExecutionContext : IDistributedExecutionC
             var keyColumns = partitionKeys.Select(combinedDf.GetColumn).ToArray();
             for (int row = 0; row < combinedDf.RowCount; row++)
             {
-                var hc = new HashCode();
-                for (int k = 0; k < keyColumns.Length; k++)
-                {
-                    hc.Add(keyColumns[k].Get(row));
-                }
-                int targetBucket = (int)((uint)hc.ToHashCode() % (uint)targetPartitions);
+                uint hash = Glacier.Cluster.Worker.TaskExecutor.ComputeDeterministicKeyHash(keyColumns, row);
+                int targetBucket = (int)(hash % (uint)targetPartitions);
                 bucketIndices[targetBucket].Add(row);
             }
         }

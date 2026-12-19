@@ -335,15 +335,27 @@ public partial struct NodeHardwareProfile
         totalVram = 0;
         availVram = 0;
 
-        string libName = OperatingSystem.IsWindows() ? "amdhip64.dll" : "libamdhip64.so";
-        if (!NativeLibrary.TryLoad(libName, out IntPtr handle))
+        IntPtr handle = IntPtr.Zero;
+        if (OperatingSystem.IsWindows())
         {
-            if (OperatingSystem.IsLinux() && !NativeLibrary.TryLoad("libhip64.so", out handle))
+            var asm = typeof(NodeHardwareProfile).Assembly;
+            string[] candidates = ["amdhip64_7.dll", "amdhip64_6.dll", "amdhip64.dll"];
+            foreach (string name in candidates)
             {
-                return false;
+                if (NativeLibrary.TryLoad(name, asm, DllImportSearchPath.System32, out handle) && handle != IntPtr.Zero)
+                    break;
             }
-            if (handle == IntPtr.Zero) return false;
         }
+        else if (OperatingSystem.IsLinux())
+        {
+            string[] candidates = ["libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so", "libhip64.so"];
+            foreach (string name in candidates)
+            {
+                if (NativeLibrary.TryLoad(name, out handle) && handle != IntPtr.Zero)
+                    break;
+            }
+        }
+        if (handle == IntPtr.Zero) return false;
 
         try
         {

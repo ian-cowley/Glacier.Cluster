@@ -1274,6 +1274,35 @@ public sealed class TaskExecutor : IDisposable
         return df.Slice(start, length);
     }
 
+    internal static uint ComputeDeterministicKeyHash(ISeries[] keyCols, int row)
+    {
+        // Deterministic FNV-1a 32-bit hash across processes (replaces randomized System.HashCode).
+        const uint FnvOffset = 2166136261u;
+        const uint FnvPrime = 16777619u;
+        uint hash = FnvOffset;
+        for (int k = 0; k < keyCols.Length; k++)
+        {
+            object? val = keyCols[k].Get(row);
+            if (val is null)
+            {
+                hash ^= 0xFFu;
+                hash *= FnvPrime;
+                continue;
+            }
+            string s = Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            hash ^= 0x01u;
+            hash *= FnvPrime;
+            for (int c = 0; c < s.Length; c++)
+            {
+                hash ^= s[c];
+                hash *= FnvPrime;
+            }
+            hash ^= 0x1Fu;
+            hash *= FnvPrime;
+        }
+        return hash;
+    }
+
     private static DataFrame SliceByHashBucket(
         DataFrame df,
         int targetBucket,
@@ -1289,12 +1318,8 @@ public sealed class TaskExecutor : IDisposable
             var keyCols = keys.Select(df.GetColumn).ToArray();
             for (int row = 0; row < df.RowCount; row++)
             {
-                var hc = new HashCode();
-                for (int k = 0; k < keyCols.Length; k++)
-                {
-                    hc.Add(keyCols[k].Get(row));
-                }
-                int bucket = (int)((uint)hc.ToHashCode() % (uint)totalPartitions);
+                uint hash = ComputeDeterministicKeyHash(keyCols, row);
+                int bucket = (int)(hash % (uint)totalPartitions);
                 if (bucket == targetBucket)
                 {
                     indices.Add(row);

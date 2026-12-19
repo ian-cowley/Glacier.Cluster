@@ -160,7 +160,10 @@ public sealed class ClusterUdpFrameReassembler : IDisposable
             return ClusterUdpReassembleStatus.Ignored;
         }
 
-        if (sliceHeader.TotalPayloadBytes == 0 || sliceHeader.TotalPayloadBytes > (uint)_maxFramePayloadBytes)
+        if (sliceHeader.TotalPayloadBytes == 0 ||
+            sliceHeader.TotalPayloadBytes > (uint)_maxFramePayloadBytes ||
+            sliceHeader.PayloadCrc32 == 0 ||
+            (ulong)sliceHeader.TotalPayloadBytes > (ulong)sliceHeader.TotalPackets * (ulong)_maxSlicePayloadBytes)
         {
             return ClusterUdpReassembleStatus.Ignored;
         }
@@ -202,7 +205,7 @@ public sealed class ClusterUdpFrameReassembler : IDisposable
         if (slot.ReceivedPackets == slot.TotalPackets)
         {
             ReadOnlySpan<byte> assembled = slot.Buffer.AsSpan(0, (int)slot.TotalPayloadBytes);
-            if (slot.ExpectedCrc32 != 0 && ClusterCrc32.Compute(assembled) != slot.ExpectedCrc32)
+            if (slot.ExpectedCrc32 == 0 || ClusterCrc32.Compute(assembled) != slot.ExpectedCrc32)
             {
                 slot.Active = false;
                 TotalFramesDropped++;

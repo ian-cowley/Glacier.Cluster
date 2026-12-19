@@ -23,6 +23,17 @@ nuget-local/
 *.env
 *.env.*
 *.env*
+.env
+.env.*
+*.vault
+.vault_pass
+*.pem
+*.key
+*.pfx
+*.p12
+*.db
+*.db-shm
+*.db-wal
 appsettings*.json
 !appsettings.template.json
 

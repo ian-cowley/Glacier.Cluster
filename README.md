@@ -69,7 +69,7 @@ See [docs/benchmarks.md](docs/benchmarks.md) for full `PqcClusterTransport` thro
 - [Distributed Inference Manual](docs/manual/distributed-inference.md) — stage workers, heterogeneous load balancing, and pipeline execution
 - [PQC Transport Spec](docs/pqc-transport-spec.md) — `GCPQ` handshake wire layout, `Argon2id` bounds, and `AES-256-GCM` record framing
 - [Architecture](docs/architecture.md) & [Benchmarks](docs/benchmarks.md) — `GCLU` wire framing, failure detection, and Release measurements
-- [Changelog](CHANGELOG.md) — release history (`v1.4.3`)
+- [Changelog](CHANGELOG.md) — release history (`v1.4.5`)
 
 ## Part of the Glacier Ecosystem
 

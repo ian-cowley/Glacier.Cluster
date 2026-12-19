@@ -206,7 +206,7 @@ public class DynamicThroughputCalibratorTests
             if (st.Node.DeviceName.Contains("890M"))
                 umaAllocated += st.LayerCount;
         }
-        Assert.True(umaAllocated > 0 || stages.Count >= 1, "UMA GPU must be a valid candidate device.");
+        Assert.True(umaAllocated > 0, "UMA GPU must receive layers from the planner.");
     }
 
     [Fact]
