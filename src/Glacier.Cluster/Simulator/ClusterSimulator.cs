@@ -94,7 +94,9 @@ public sealed class ClusterSimulator : IAsyncDisposable, IDisposable
                 profile,
                 _shuffleBus,
                 _options.ShuffleMode,
-                _options.WorkerHeartbeatInterval);
+                _options.WorkerHeartbeatInterval,
+                _options.AllowedScanDirectories,
+                _options.MaxScanFileBytes);
 
             _workers.Add(workerNode);
 

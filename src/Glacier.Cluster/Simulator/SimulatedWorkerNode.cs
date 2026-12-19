@@ -39,7 +39,9 @@ public sealed class SimulatedWorkerNode : IAsyncDisposable, IDisposable
         NodeHardwareProfile profile,
         InMemoryShuffleBus bus,
         SimulatorShuffleMode shuffleMode,
-        TimeSpan? heartbeatInterval = null)
+        TimeSpan? heartbeatInterval = null,
+        string[]? allowedScanDirectories = null,
+        long maxScanFileBytes = 256L * 1024L * 1024L)
     {
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         _nodeIndex = nodeIndex;
@@ -54,7 +56,9 @@ public sealed class SimulatedWorkerNode : IAsyncDisposable, IDisposable
             HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(100),
             HardwareProfile = profile,
             DisableSocketListener = true,
-            ShuffleClient = bus.CreateShuffleClientForNode(this, shuffleMode)
+            ShuffleClient = bus.CreateShuffleClientForNode(this, shuffleMode),
+            AllowedScanDirectories = allowedScanDirectories ?? Array.Empty<string>(),
+            MaxScanFileBytes = maxScanFileBytes
         };
 
         _worker = new ClusterWorker(options);

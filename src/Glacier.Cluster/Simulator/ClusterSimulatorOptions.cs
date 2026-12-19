@@ -81,6 +81,17 @@ public sealed class ClusterSimulatorOptions
     /// <summary>Chunk size for WirePipes shuffle streaming.</summary>
     public uint ShuffleChunkSizeBytes { get; set; } = 65536;
 
+    /// <summary>
+    /// Explicit allowlist of directories simulated workers may scan. Defaults to the OS temp directory
+    /// for in-process simulation tests.
+    /// </summary>
+    public string[] AllowedScanDirectories { get; set; } = new[] { System.IO.Path.GetTempPath() };
+
+    /// <summary>
+    /// Maximum allowed file size (in bytes) for simulated worker file scans. Defaults to 256 MiB.
+    /// </summary>
+    public long MaxScanFileBytes { get; set; } = 256L * 1024L * 1024L;
+
     /// <summary>Coordinator daemon options.</summary>
     public ClusterCoordinatorOptions CoordinatorOptions { get; set; } = new()
     {
