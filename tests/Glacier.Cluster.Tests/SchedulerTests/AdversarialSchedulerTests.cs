@@ -288,8 +288,12 @@ public sealed class AdversarialSchedulerTests
         byte[] payload = "distributed_dataset_partition_routing_key_payload"u8.ToArray();
         ReadOnlySpan<byte> span = payload;
 
-        // Warm up JIT
-        _ = PartitionRouter.RouteBytes(span, partitionCount);
+        // Warm up Tier-0 -> Tier-1 Dynamic PGO promotion completely before measuring allocations
+        for (int i = 0; i < 256; i++)
+            _ = PartitionRouter.RouteBytes(span, partitionCount);
+        System.Threading.Thread.Sleep(20);
+        for (int i = 0; i < 4; i++)
+            _ = PartitionRouter.RouteBytes(span, partitionCount);
 
         long memBefore = GC.GetAllocatedBytesForCurrentThread();
 
@@ -317,8 +321,12 @@ public sealed class AdversarialSchedulerTests
         ReadOnlySpan<int> keysSpan = keys;
         Span<int> destSpan = destinations;
 
-        // Warm up JIT
-        PartitionRouter.RoutePartitions(keysSpan, partitionCount, destSpan);
+        // Warm up Tier-0 -> Tier-1 Dynamic PGO promotion completely before measuring allocations
+        for (int i = 0; i < 256; i++)
+            PartitionRouter.RoutePartitions(keysSpan, partitionCount, destSpan);
+        System.Threading.Thread.Sleep(20);
+        for (int i = 0; i < 4; i++)
+            PartitionRouter.RoutePartitions(keysSpan, partitionCount, destSpan);
 
         long memBefore = GC.GetAllocatedBytesForCurrentThread();
 
@@ -342,8 +350,12 @@ public sealed class AdversarialSchedulerTests
         ReadOnlySpan<byte> k1 = key1;
         ReadOnlySpan<byte> k2 = key2;
 
-        // Warm up JIT
-        _ = PartitionRouter.RouteComposite(k1, k2, partitionCount);
+        // Warm up Tier-0 -> Tier-1 Dynamic PGO promotion completely before measuring allocations
+        for (int i = 0; i < 256; i++)
+            _ = PartitionRouter.RouteComposite(k1, k2, partitionCount);
+        System.Threading.Thread.Sleep(20);
+        for (int i = 0; i < 4; i++)
+            _ = PartitionRouter.RouteComposite(k1, k2, partitionCount);
 
         long memBefore = GC.GetAllocatedBytesForCurrentThread();
 
