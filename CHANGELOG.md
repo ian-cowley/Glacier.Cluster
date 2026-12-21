@@ -2,6 +2,12 @@
 
 All notable changes to `Glacier.Cluster` are documented here.
 
+## v1.5.0 (2026-12-21)
+
+- Added ARM64 NEON (`AdvSimd`/`AdvSimd.Arm64`) SIMD hot paths in `QuantizationKernels`, `NodeHardwareProfile` (`HasSse42`, `HasAdvSimd`, `HasSve`, `IsAppleSilicon`), and `SimulatorTopologyBuilder` (`DetectLocalSimdFlags`, `CreateAppleSiliconProfile`), with Apple M6 parity tests (`Arm64NeonParityTests.cs`).
+- Aligned `Glacier.Codec` (`1.7.0` -> `1.8.0`), `Glacier.Formats` (`2.0.0` -> `2.1.0`), `Glacier.Inference` (`1.15.0` -> `1.16.0`), and `Glacier.Polaris` (`1.2.7` -> `1.2.11`) package dependencies.
+- Apple M6 NEON benchmarks (`.NET 10.0.16`, `macOS 27.3.0`, `1M` floats / `4 MiB` FP32): `int8_quantize` at `0.1237 ms` median (`33.89 GB/s` FP32), `int8_dequantize` at `0.0557 ms` (`75.30 GB/s` FP32), `fp8_dequantize` at `0.1781 ms` (`23.55 GB/s` FP32), and `fp8_quantize` at `4.1017 ms` (`1.023 GB/s` FP32; still on scalar FP8 E4M3 quantization path).
+
 ## v1.4.5 (2026-12-15)
 
 - Aligned `Glacier.Formats` (`2.0.0`) dependency.
