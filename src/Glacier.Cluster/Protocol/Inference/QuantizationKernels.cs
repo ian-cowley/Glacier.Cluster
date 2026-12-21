@@ -212,6 +212,47 @@ public static class QuantizationKernels
     public static float FindMaxAbsolute(ReadOnlySpan<float> input)
     {
         if (input.IsEmpty) return 0.0f;
+
+        if (AdvSimd.Arm64.IsSupported && input.Length >= 4)
+        {
+            ref float rIn = ref MemoryMarshal.GetReference(input);
+            int count = input.Length;
+            int i = 0;
+            Vector128<float> max0 = AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn));
+            i = 4;
+
+            if (count >= 16)
+            {
+                Vector128<float> max1 = AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, 4));
+                Vector128<float> max2 = AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, 8));
+                Vector128<float> max3 = AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, 12));
+                i = 16;
+                int limit16 = count - 16;
+                for (; i <= limit16; i += 16)
+                {
+                    max0 = AdvSimd.Max(max0, AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, (nuint)i)));
+                    max1 = AdvSimd.Max(max1, AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, (nuint)(i + 4))));
+                    max2 = AdvSimd.Max(max2, AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, (nuint)(i + 8))));
+                    max3 = AdvSimd.Max(max3, AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, (nuint)(i + 12))));
+                }
+                max0 = AdvSimd.Max(AdvSimd.Max(max0, max1), AdvSimd.Max(max2, max3));
+            }
+
+            int limit4 = count - 4;
+            for (; i <= limit4; i += 4)
+            {
+                max0 = AdvSimd.Max(max0, AdvSimd.Abs(Vector128.LoadUnsafe(ref rIn, (nuint)i)));
+            }
+
+            float maxAbs = AdvSimd.Arm64.MaxAcross(max0).ToScalar();
+            for (; i < count; i++)
+            {
+                float a = MathF.Abs(Unsafe.Add(ref rIn, i));
+                if (float.IsNaN(a) || a > maxAbs) maxAbs = a;
+            }
+            return maxAbs;
+        }
+
         return MathF.Abs(TensorPrimitives.MaxMagnitude(input));
     }
 
@@ -428,6 +469,41 @@ public static class QuantizationKernels
                 b16.StoreUnsafe(ref rOut, (nuint)i);
             }
         }
+        else if (AdvSimd.Arm64.IsSupported && count >= 16)
+        {
+            var vInvScale = Vector128.Create(invScale);
+            var vMinClamp = Vector128.Create(-127.0f);
+            var vMaxClamp = Vector128.Create(127.0f);
+
+            ref float rIn = ref MemoryMarshal.GetReference(input);
+            ref sbyte rOut = ref MemoryMarshal.GetReference(output);
+            int limit = count - 16;
+
+            for (; i <= limit; i += 16)
+            {
+                var f0 = Vector128.LoadUnsafe(ref rIn, (nuint)i);
+                var f1 = Vector128.LoadUnsafe(ref rIn, (nuint)(i + 4));
+                var f2 = Vector128.LoadUnsafe(ref rIn, (nuint)(i + 8));
+                var f3 = Vector128.LoadUnsafe(ref rIn, (nuint)(i + 12));
+
+                var c0 = AdvSimd.Min(AdvSimd.Max(AdvSimd.Multiply(f0, vInvScale), vMinClamp), vMaxClamp);
+                var c1 = AdvSimd.Min(AdvSimd.Max(AdvSimd.Multiply(f1, vInvScale), vMinClamp), vMaxClamp);
+                var c2 = AdvSimd.Min(AdvSimd.Max(AdvSimd.Multiply(f2, vInvScale), vMinClamp), vMaxClamp);
+                var c3 = AdvSimd.Min(AdvSimd.Max(AdvSimd.Multiply(f3, vInvScale), vMinClamp), vMaxClamp);
+
+                // FRINTN rounds to nearest even (matching MidpointRounding.ToEven), then FCVTZS converts exact integers.
+                var i0 = AdvSimd.ConvertToInt32RoundToZero(AdvSimd.RoundToNearest(c0));
+                var i1 = AdvSimd.ConvertToInt32RoundToZero(AdvSimd.RoundToNearest(c1));
+                var i2 = AdvSimd.ConvertToInt32RoundToZero(AdvSimd.RoundToNearest(c2));
+                var i3 = AdvSimd.ConvertToInt32RoundToZero(AdvSimd.RoundToNearest(c3));
+
+                var s0 = AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(i0), i1);
+                var s1 = AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(i2), i3);
+                var b16 = AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(s0), s1);
+
+                b16.StoreUnsafe(ref rOut, (nuint)i);
+            }
+        }
         else if (Vector128.IsHardwareAccelerated && count >= 16)
         {
             var vInvScale = Vector128.Create(invScale);
@@ -553,6 +629,30 @@ public static class QuantizationKernels
                 (Vector256.ConvertToSingle(i3) * vScale).StoreUnsafe(ref rOut, (nuint)(i + 24));
             }
         }
+        else if (AdvSimd.Arm64.IsSupported && count >= 16)
+        {
+            var vScale = Vector128.Create(scale);
+            ref sbyte rIn = ref MemoryMarshal.GetReference(input);
+            ref float rOut = ref MemoryMarshal.GetReference(output);
+            int limit = count - 16;
+
+            for (; i <= limit; i += 16)
+            {
+                var b16 = Vector128.LoadUnsafe(ref rIn, (nuint)i);
+                var s0 = AdvSimd.SignExtendWideningLower(b16.GetLower());
+                var s1 = AdvSimd.SignExtendWideningUpper(b16);
+
+                var i0 = AdvSimd.SignExtendWideningLower(s0.GetLower());
+                var i1 = AdvSimd.SignExtendWideningUpper(s0);
+                var i2 = AdvSimd.SignExtendWideningLower(s1.GetLower());
+                var i3 = AdvSimd.SignExtendWideningUpper(s1);
+
+                AdvSimd.Multiply(AdvSimd.ConvertToSingle(i0), vScale).StoreUnsafe(ref rOut, (nuint)i);
+                AdvSimd.Multiply(AdvSimd.ConvertToSingle(i1), vScale).StoreUnsafe(ref rOut, (nuint)(i + 4));
+                AdvSimd.Multiply(AdvSimd.ConvertToSingle(i2), vScale).StoreUnsafe(ref rOut, (nuint)(i + 8));
+                AdvSimd.Multiply(AdvSimd.ConvertToSingle(i3), vScale).StoreUnsafe(ref rOut, (nuint)(i + 12));
+            }
+        }
         else if (Vector128.IsHardwareAccelerated && count >= 16)
         {
             var vScale = Vector128.Create(scale);
@@ -624,7 +724,25 @@ public static class QuantizationKernels
             return 1.0f;
         }
 
-        for (int i = 0; i < input.Length; i++)
+        int i = 0;
+        if (AdvSimd.IsSupported && input.Length >= 4)
+        {
+            var vInvScale = Vector128.Create(invScale);
+            ref float rIn = ref MemoryMarshal.GetReference(input);
+            ref byte rOut = ref MemoryMarshal.GetReference(output);
+            int limit = input.Length - 4;
+
+            for (; i <= limit; i += 4)
+            {
+                var scaled = AdvSimd.Multiply(Vector128.LoadUnsafe(ref rIn, (nuint)i), vInvScale);
+                Unsafe.Add(ref rOut, i) = FloatToFp8E4M3(scaled.GetElement(0));
+                Unsafe.Add(ref rOut, i + 1) = FloatToFp8E4M3(scaled.GetElement(1));
+                Unsafe.Add(ref rOut, i + 2) = FloatToFp8E4M3(scaled.GetElement(2));
+                Unsafe.Add(ref rOut, i + 3) = FloatToFp8E4M3(scaled.GetElement(3));
+            }
+        }
+
+        for (; i < input.Length; i++)
         {
             output[i] = FloatToFp8E4M3(input[i] * invScale);
         }
@@ -675,6 +793,41 @@ public static class QuantizationKernels
                     lut[input[i + 7]]);
 
                 (f * vScale).StoreUnsafe(ref rOut, (nuint)i);
+            }
+        }
+        else if (AdvSimd.IsSupported && count >= 4)
+        {
+            var vScale = Vector128.Create(scale);
+            ref float rOut = ref MemoryMarshal.GetReference(output);
+            int limit8 = count - 8;
+
+            for (; i <= limit8; i += 8)
+            {
+                var f0 = Vector128.Create(
+                    lut[input[i]],
+                    lut[input[i + 1]],
+                    lut[input[i + 2]],
+                    lut[input[i + 3]]);
+                var f1 = Vector128.Create(
+                    lut[input[i + 4]],
+                    lut[input[i + 5]],
+                    lut[input[i + 6]],
+                    lut[input[i + 7]]);
+
+                AdvSimd.Multiply(f0, vScale).StoreUnsafe(ref rOut, (nuint)i);
+                AdvSimd.Multiply(f1, vScale).StoreUnsafe(ref rOut, (nuint)(i + 4));
+            }
+
+            int limit4 = count - 4;
+            for (; i <= limit4; i += 4)
+            {
+                var f = Vector128.Create(
+                    lut[input[i]],
+                    lut[input[i + 1]],
+                    lut[input[i + 2]],
+                    lut[input[i + 3]]);
+
+                AdvSimd.Multiply(f, vScale).StoreUnsafe(ref rOut, (nuint)i);
             }
         }
 
