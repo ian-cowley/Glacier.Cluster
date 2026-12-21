@@ -1,6 +1,10 @@
 namespace Glacier.Cluster.Simulator;
 
 using System;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 using Glacier.Cluster.Protocol;
 
 /// <summary>
@@ -60,6 +64,50 @@ public static class SimulatorTopologyBuilder
                 vramTotalBytes: 8UL * 1024 * 1024 * 1024,
                 vramAvailableBytes: 7UL * 1024 * 1024 * 1024)
         };
+    }
+
+    /// <summary>
+    /// Detects the active CPU SIMD flags for the current host across x86/x64 (AVX-512, AVX2, AVX, SSE4.2)
+    /// and ARM64 (NEON / AdvSimd, SVE) architectures.
+    /// </summary>
+    public static SimdArchitectureFlags DetectLocalSimdFlags()
+    {
+        var simd = SimdArchitectureFlags.None;
+        if (RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.X86)
+        {
+            if (Sse42.IsSupported) simd |= SimdArchitectureFlags.Sse42;
+            if (Avx.IsSupported) simd |= SimdArchitectureFlags.Avx;
+            if (Avx2.IsSupported || Vector256.IsHardwareAccelerated) simd |= SimdArchitectureFlags.Avx2;
+            if (Avx512F.IsSupported || Vector512.IsHardwareAccelerated) simd |= SimdArchitectureFlags.Avx512;
+        }
+        else if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+        {
+            if (AdvSimd.IsSupported) simd |= SimdArchitectureFlags.AdvSimd;
+            if (Sve.IsSupported) simd |= SimdArchitectureFlags.Sve;
+        }
+        return simd;
+    }
+
+    /// <summary>
+    /// Generates a simulated Apple Silicon (ARM64 NEON + Metal UMA) hardware profile.
+    /// </summary>
+    public static NodeHardwareProfile CreateAppleSiliconProfile(
+        Guid nodeId,
+        uint cpuLogicalCores = 12,
+        ulong unifiedMemoryBytes = 32UL * 1024 * 1024 * 1024)
+    {
+        ulong availRam = (ulong)(unifiedMemoryBytes * 0.85);
+        ulong metalBudget = (ulong)(unifiedMemoryBytes * 0.78);
+        ulong metalAvail = (ulong)(metalBudget * 0.90);
+        return new NodeHardwareProfile(
+            nodeId,
+            cpuLogicalCores: cpuLogicalCores,
+            simdFlags: SimdArchitectureFlags.AdvSimd,
+            gpuFlags: GpuBackendFlags.Metal,
+            ramTotalBytes: unifiedMemoryBytes,
+            ramAvailableBytes: availRam,
+            vramTotalBytes: metalBudget,
+            vramAvailableBytes: metalAvail);
     }
 
     /// <summary>

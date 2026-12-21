@@ -53,6 +53,12 @@ public partial struct NodeHardwareProfile : IEquatable<NodeHardwareProfile>
     [JsonIgnore]
     public readonly bool HasAvx2 => (SimdFlags & SimdArchitectureFlags.Avx2) != 0;
     [JsonIgnore]
+    public readonly bool HasSse42 => (SimdFlags & SimdArchitectureFlags.Sse42) != 0;
+    [JsonIgnore]
+    public readonly bool HasAdvSimd => (SimdFlags & SimdArchitectureFlags.AdvSimd) != 0;
+    [JsonIgnore]
+    public readonly bool HasSve => (SimdFlags & SimdArchitectureFlags.Sve) != 0;
+    [JsonIgnore]
     public readonly bool HasCuda => (GpuFlags & GpuBackendFlags.Cuda) != 0;
     [JsonIgnore]
     public readonly bool HasRocm => (GpuFlags & GpuBackendFlags.Rocm) != 0;
@@ -62,6 +68,8 @@ public partial struct NodeHardwareProfile : IEquatable<NodeHardwareProfile>
     public readonly bool HasVulkan => (GpuFlags & GpuBackendFlags.Vulkan) != 0;
     [JsonIgnore]
     public readonly bool HasMetal => (GpuFlags & GpuBackendFlags.Metal) != 0;
+    [JsonIgnore]
+    public readonly bool IsAppleSilicon => HasAdvSimd && HasMetal;
     [JsonIgnore]
     public readonly bool HasGpu => GpuFlags != GpuBackendFlags.None;
 
