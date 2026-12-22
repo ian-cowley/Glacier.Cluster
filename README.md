@@ -8,9 +8,9 @@
 [![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 [![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-06b6d4.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-`Glacier.Cluster` is a distributed compute runtime, DAG scheduler, and multi-node pipeline library for `.NET 10+`.
+`Glacier.Cluster` (`v1.5.0`) is a distributed compute runtime, DAG scheduler, and multi-node pipeline library for `.NET 10+`.
 
-It connects worker processes over `System.IO.Pipelines` framing and hybrid post-quantum encryption (`ML-KEM-1024 + HQC-256` with `AES-256-GCM`) to run distributed `Glacier.Polaris` queries, Arrow IPC partition shuffles, Ring AllReduce collectives, and multi-stage model inference under Native AOT with an in-memory multi-node fault simulator (`ClusterSimulator`).
+It connects worker processes over `System.IO.Pipelines` framing and hybrid post-quantum encryption (`ML-KEM-1024 + HQC-256` with `AES-256-GCM`) to run distributed `Glacier.Polaris` queries, Arrow IPC partition shuffles, Ring AllReduce collectives, SIMD INT8/FP8 activation compression (`AVX-512` / `AVX2` / `AdvSimd.Arm64`), and multi-stage model inference under Native AOT with an in-memory multi-node fault simulator (`ClusterSimulator`).
 
 ![Glacier.Cluster Architecture](assets/architecture.jpg)
 
@@ -50,11 +50,12 @@ var summary = await ddf.Filter("age > 30").Select("dept", "salary").GroupBy("dep
 
 ## Highlights
 
-Measured in `Release` (`net10.0`, Windows 11, AMD Ryzen AI 9 HX 370) for `PqcClusterTransport`:
+Measured in `Release` (`net10.0`) on AMD Ryzen AI 9 HX 370 (Windows 11) and Apple M6 (`macOS 27.3.0`, `.NET 10.0.16`, `AdvSimd.Arm64`):
 
 | Capability / Benchmark | Scope / Mechanics | Measured Result / Notes | Key Types |
 | :--- | :--- | :--- | :--- |
 | **Hybrid PQC Transport** | `ML-KEM-1024 + HQC-256` + `Argon2id` + `AES-256-GCM` | **5.312 ms** pipe / **5.412 ms** TCP handshake; **1,740.7 MiB/s** (`1 MiB` records) | `PqcClusterTransport`, `PqcClusterAuthContext` |
+| **ARM64 NEON Tensor Quantization** | Apple M6 `1M` floats (`4 MiB` FP32) INT8 & FP8 E4M3 | **32.34 / 75.44 GB/s** INT8 quant/dequant; **7.025 / 25.27 GB/s** FP8 E4M3 quant/dequant | `QuantizationKernels`, `NodeHardwareProfile` |
 | **Worker Coordination & Faults** | SHA-256 secret check + hardware probing + Phi accrual | `HeartbeatAuditInterval = 500ms`; deterministic `ClusterSimulator` | `ClusterCoordinator`, `ClusterWorker`, `PhiAccrualFailureDetector` |
 | **Hardware-Aware DAG Scheduling** | Capability filter + queue/SIMD affinity + XXHash3 | Lemire fast range reduction + active/standby consensus replication | `TwoPhaseScheduler`, `StageCompiler`, `PartitionRouter` |
 | **Zero-Copy Arrow IPC Shuffle** | 64B-aligned ref-counted buffers + credit flow | `DiskSpillManager` NVMe spill over `Glacier.Formats` | `ArrowShuffleServer`, `ArrowShuffleClient` |
@@ -69,7 +70,7 @@ See [docs/benchmarks.md](docs/benchmarks.md) for full `PqcClusterTransport` thro
 - [Distributed Inference Manual](docs/manual/distributed-inference.md) — stage workers, heterogeneous load balancing, and pipeline execution
 - [PQC Transport Spec](docs/pqc-transport-spec.md) — `GCPQ` handshake wire layout, `Argon2id` bounds, and `AES-256-GCM` record framing
 - [Architecture](docs/architecture.md) & [Benchmarks](docs/benchmarks.md) — `GCLU` wire framing, failure detection, and Release measurements
-- [Changelog](CHANGELOG.md) — release history (`v1.4.5`)
+- [Changelog](CHANGELOG.md) — release history (`v1.5.0`)
 
 ## Part of the Glacier Ecosystem
 
