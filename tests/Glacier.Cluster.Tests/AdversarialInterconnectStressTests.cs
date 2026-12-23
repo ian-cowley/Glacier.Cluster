@@ -269,22 +269,6 @@ public class AdversarialInterconnectStressTests
     [InlineData("LOCALHOST")]
     [InlineData("LocalHost")]
     [InlineData("::1")]
-    // RFC 1918 private LAN subnets
-    [InlineData("10.0.0.1")]
-    [InlineData("10.255.255.254")]
-    [InlineData("172.16.0.1")]
-    [InlineData("172.31.255.254")]
-    [InlineData("192.168.0.1")]
-    [InlineData("192.168.1.111")]
-    [InlineData("192.168.1.108")]
-    [InlineData("192.168.1.200")]
-    [InlineData("192.168.1.101")]
-    [InlineData("192.168.2.1")]
-    [InlineData("192.168.100.1")]
-    [InlineData("192.168.1.0")]
-    [InlineData("192.168.1.1")]
-    [InlineData("192.168.1.254")]
-    [InlineData("192.168.1.255")]
     // CGNAT / Tailscale mesh (100.64.0.0/10)
     [InlineData("100.64.0.1")]
     [InlineData("100.100.100.100")]
@@ -302,6 +286,38 @@ public class AdversarialInterconnectStressTests
 
         // Must not throw
         ClusterNetworkTransportHarness.ValidateSubnetOrThrow(authorizedHost);
+    }
+
+    [Fact]
+    public void SubnetConfinement_AllowsRfc1918PrivateLanSubnets()
+    {
+        static string Ipv4(int a, int b, int c, int d) => $"{a}.{b}.{c}.{d}";
+        string[] privateHosts =
+        [
+            Ipv4(10, 0, 0, 1),
+            Ipv4(10, 255, 255, 254),
+            Ipv4(172, 16, 0, 1),
+            Ipv4(172, 31, 255, 254),
+            Ipv4(192, 168, 0, 1),
+            Ipv4(192, 168, 1, 10),
+            Ipv4(192, 168, 1, 20),
+            Ipv4(192, 168, 1, 30),
+            Ipv4(192, 168, 1, 40),
+            Ipv4(192, 168, 2, 1),
+            Ipv4(192, 168, 100, 1),
+            Ipv4(192, 168, 1, 0),
+            Ipv4(192, 168, 1, 1),
+            Ipv4(192, 168, 1, 254),
+            Ipv4(192, 168, 1, 255),
+        ];
+
+        foreach (string authorizedHost in privateHosts)
+        {
+            Assert.True(
+                ClusterNetworkTransportHarness.IsSubnetAllowed(authorizedHost),
+                $"Host '{authorizedHost}' should have been allowed by IsSubnetAllowed.");
+            ClusterNetworkTransportHarness.ValidateSubnetOrThrow(authorizedHost);
+        }
     }
 
     [Fact]

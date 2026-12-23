@@ -37,7 +37,7 @@ public sealed class NodeHardwareProfileTests
             CpuLogicalCores = 24,
             SimdFlags = SimdArchitectureFlags.Avx512 | SimdArchitectureFlags.Avx2 | SimdArchitectureFlags.Sse42,
             GpuFlags = GpuBackendFlags.Cuda | GpuBackendFlags.Direct3D12 | GpuBackendFlags.Vulkan,
-            Reserved1 = 0xC0A8016F, // 192.168.1.111
+            Reserved1 = 0xC000026F, // 192.0.2.111
             RamTotalBytes = 64UL * 1024 * 1024 * 1024,
             RamAvailableBytes = 48UL * 1024 * 1024 * 1024,
             VramTotalBytes = 8UL * 1024 * 1024 * 1024,
@@ -59,7 +59,7 @@ public sealed class NodeHardwareProfileTests
         Assert.Equal(original.RamAvailableBytes, deserialized.RamAvailableBytes);
         Assert.Equal(original.VramTotalBytes, deserialized.VramTotalBytes);
         Assert.Equal(original.VramAvailableBytes, deserialized.VramAvailableBytes);
-        Assert.Equal("192.168.1.111", deserialized.HostIpAddressString);
+        Assert.Equal("192.0.2.111", deserialized.HostIpAddressString);
         Assert.True(deserialized.HasAvx512);
         Assert.True(deserialized.HasAvx2);
         Assert.True(deserialized.HasCuda);

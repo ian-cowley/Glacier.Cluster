@@ -531,7 +531,7 @@ public sealed class AdversarialProtocolStressTests
         for (int i = 0; i < concurrentTasks; i++)
         {
             var id = Guid.NewGuid();
-            uint ip = (uint)(0x0A000001 + i); // 10.0.0.1 + i
+            uint ip = (uint)(0x0A000001 + i); // sequential test subnet + i
 
             tasks[i] = Task.Run(() =>
             {

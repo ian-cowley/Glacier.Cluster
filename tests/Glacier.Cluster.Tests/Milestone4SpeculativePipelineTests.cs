@@ -68,7 +68,7 @@ public class Milestone4SpeculativePipelineTests
             new()
             {
                 Name = "Beast Desktop",
-                Host = "192.168.1.108",
+                Host = "192.0.2.108",
                 Port = 5055,
                 IsLocal = false,
                 DeviceName = "NVIDIA GeForce RTX 3060 12GB (GDDR6)",
@@ -133,7 +133,7 @@ public class Milestone4SpeculativePipelineTests
             new()
             {
                 Name = "Beast Desktop",
-                Host = "192.168.1.108",
+                Host = "192.0.2.108",
                 Port = 5055,
                 IsLocal = false,
                 DeviceName = "NVIDIA GeForce RTX 3060 12GB (GDDR6)",
