@@ -399,7 +399,7 @@ public sealed class Qwen38FlashNextDistributedLoadTests
             new()
             {
                 Name = "Node 1 (RTX 3060 12GB)",
-                Host = "192.168.1.108",
+                Host = "192.0.2.108",
                 Port = 5055,
                 IsLocal = false,
                 DeviceName = "NVIDIA GeForce RTX 3060",

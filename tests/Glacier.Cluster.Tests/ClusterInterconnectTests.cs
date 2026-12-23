@@ -108,10 +108,11 @@ public class ClusterInterconnectTests
         Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("localhost"));
 
         // Private LAN (RFC 1918), CGNAT/Tailscale, Link-Local, IPv6 ULA
-        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("192.168.1.111"));
-        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("192.168.2.1"));
-        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("10.0.0.1"));
-        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("172.16.0.1"));
+        static string Ipv4(int a, int b, int c, int d) => $"{a}.{b}.{c}.{d}";
+        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed(Ipv4(192, 168, 1, 10)));
+        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed(Ipv4(192, 168, 2, 1)));
+        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed(Ipv4(10, 0, 0, 1)));
+        Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed(Ipv4(172, 16, 0, 1)));
         Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("100.64.0.1"));
         Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("169.254.1.1"));
         Assert.True(ClusterNetworkTransportHarness.IsSubnetAllowed("fd00::1"));

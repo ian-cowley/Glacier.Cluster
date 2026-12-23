@@ -160,7 +160,7 @@ public sealed class MessageSerializationTests
             CpuLogicalCores = 16,
             SimdFlags = SimdArchitectureFlags.Avx2 | SimdArchitectureFlags.Sse42,
             GpuFlags = GpuBackendFlags.Cuda,
-            Reserved1 = 0xC0A8016C, // 192.168.1.108
+            Reserved1 = 0xC000026C, // 192.0.2.108
             RamTotalBytes = 32UL * 1024 * 1024 * 1024,
             RamAvailableBytes = 24UL * 1024 * 1024 * 1024,
             VramTotalBytes = 12UL * 1024 * 1024 * 1024,
@@ -316,8 +316,8 @@ public sealed class MessageSerializationTests
             successorId: Guid.NewGuid(),
             predecessorPort: 8081,
             successorPort: 8082,
-            predecessorEndpoint: "192.168.1.108",
-            successorEndpoint: "192.168.1.200");
+            predecessorEndpoint: "192.0.2.108",
+            successorEndpoint: "192.0.2.200");
 
         byte[] buffer = new byte[original.GetByteCount()];
         int written = original.Serialize(buffer);
@@ -329,8 +329,8 @@ public sealed class MessageSerializationTests
         Assert.Equal(4, deserialized.WorldSize);
         Assert.Equal(original.PredecessorId, deserialized.PredecessorId);
         Assert.Equal(original.SuccessorId, deserialized.SuccessorId);
-        Assert.Equal("192.168.1.108", deserialized.PredecessorEndpoint);
-        Assert.Equal("192.168.1.200", deserialized.SuccessorEndpoint);
+        Assert.Equal("192.0.2.108", deserialized.PredecessorEndpoint);
+        Assert.Equal("192.0.2.200", deserialized.SuccessorEndpoint);
     }
 
     [Fact]

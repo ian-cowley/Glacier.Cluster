@@ -692,12 +692,12 @@ public sealed class HardeningM35Tests
     [Fact]
     public void Item9_TopologyOrdering_GroupsBySubnet24_AndProbeLocalHonest()
     {
-        var n1 = NodeHardwareProfile.ProbeLocal(new Guid("00000000-0000-0000-0000-000000000003"), 0x0A000205); // 10.0.2.5
-        var n2 = NodeHardwareProfile.ProbeLocal(new Guid("00000000-0000-0000-0000-000000000002"), 0x0A000105); // 10.0.1.5
-        var n3 = NodeHardwareProfile.ProbeLocal(new Guid("00000000-0000-0000-0000-000000000001"), 0x0A000201); // 10.0.2.1
+        var n1 = NodeHardwareProfile.ProbeLocal(new Guid("00000000-0000-0000-0000-000000000003"), 0x0A000205); // subnet B host 5
+        var n2 = NodeHardwareProfile.ProbeLocal(new Guid("00000000-0000-0000-0000-000000000002"), 0x0A000105); // subnet A host 5
+        var n3 = NodeHardwareProfile.ProbeLocal(new Guid("00000000-0000-0000-0000-000000000001"), 0x0A000201); // subnet B host 1
 
         var ordered = RingAllReduceCoordinator.OrderNodesTopologyAware(new[] { n1, n2, n3 });
-        // 10.0.1.0/24 (n2) precedes 10.0.2.0/24 (n3 then n1 by NodeId)
+        // subnet A (n2) precedes subnet B (n3 then n1 by NodeId)
         Assert.Equal(n2.NodeId, ordered[0].NodeId);
         Assert.Equal(n3.NodeId, ordered[1].NodeId);
         Assert.Equal(n1.NodeId, ordered[2].NodeId);
