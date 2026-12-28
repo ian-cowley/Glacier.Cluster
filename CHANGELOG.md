@@ -2,6 +2,12 @@
 
 All notable changes to `Glacier.Cluster` are documented here.
 
+## v1.6.0 (2026-12-28)
+
+- Added `HaldaFleetPartitioner` (`Glacier.Cluster.Inference.Pipeline`), an exact heterogeneity-aware dynamic-programming layer partitioner (Prima.cpp Halda) over multi-tier VRAM / safe RAM / NVMe nodes that strictly enforces pinned OS/Hyper-V RAM budgets, explicitly rejects SATA HDD cold spill (and slow disks below bandwidth floor), models Prima.cpp PRP Direct-IO NVMe overlap, and yields `1.59x–2.21x` cluster throughput over uniform splits (`DS4.1 85GB`: `15.94 -> 35.24 tok/s`, `236B MoE`: `3.40 -> 5.74 tok/s`).
+- Includes Cross-PC Async `SaguaroFanoutCoordinator`, `128 B` `DiscoSpecFrame`, opt-in `JuDiDivergenceGate`, and `Tq3KvDisaggregationTransport` + `Tq3DisaggregationRouterPolicy` (PR #38).
+- Includes vectorized ARM64 `AdvSimd` magic-bias FP8 E4M3FN quantization (`2.61x` on Apple M6, PR #40).
+
 ## v1.5.0 (2026-12-21)
 
 - Added ARM64 NEON (`AdvSimd`/`AdvSimd.Arm64`) SIMD hot paths in `QuantizationKernels`, `NodeHardwareProfile` (`HasSse42`, `HasAdvSimd`, `HasSve`, `IsAppleSilicon`), and `SimulatorTopologyBuilder` (`DetectLocalSimdFlags`, `CreateAppleSiliconProfile`), with Apple M6 parity tests (`Arm64NeonParityTests.cs`).
