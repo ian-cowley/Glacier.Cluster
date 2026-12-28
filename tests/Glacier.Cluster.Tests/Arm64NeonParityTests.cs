@@ -209,6 +209,130 @@ public sealed class Arm64NeonParityTests
         _output.WriteLine($"[PARITY] Fp8E4M3 Quant/Dequant: maxAbsErr={maxDequantAbsErr:E3}, cosSim={minCosSim:F6}");
     }
 
+    [Fact]
+    public void QuantizationKernels_Fp8E4M3_BitExactParityAcrossBoundariesAndSpecials()
+    {
+        var rng = new Random(20261228);
+        int[] lengths = [1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 63, 128, 5120];
+        int totalChecked = 0;
+
+        foreach (int len in lengths)
+        {
+            float[] input = new float[len];
+            for (int i = 0; i < len; i++)
+                input[i] = (float)(rng.NextDouble() * 896.0 - 448.0);
+            input[0] = 448.0f; // Force exact invScale = 1.0f
+
+            // Sprinkle exact edge cases whenever array length permits
+            float[] specials = [448f, -0f, 0f, float.Epsilon, -float.Epsilon, 447.99997f, -447.99997f,
+                                0.015625f, -0.015625f, 0.015624999f, -0.015624999f, -448f,
+                                0.5f / 512f, -0.5f / 512f, 1.5f / 512f, -1.5f / 512f, 7.5f / 512f, -7.5f / 512f];
+            for (int s = 0; s < specials.Length && s < len; s++)
+                input[s] = specials[s];
+
+            byte[] got = new byte[len];
+            float scale = QuantizationKernels.QuantizeFp8E4M3(input, got, writeScale: false);
+            Assert.Equal(1.0f, scale);
+
+            for (int i = 0; i < len; i++)
+            {
+                byte expected = EncodeFp8E4M3Scalar(input[i]);
+                Assert.True(got[i] == expected,
+                    $"FP8 bit mismatch at len={len}, i={i}, val={input[i]:R} (0x{BitConverter.SingleToUInt32Bits(input[i]):X8}): got=0x{got[i]:X2}, exp=0x{expected:X2}");
+            }
+            totalChecked += len;
+        }
+
+        // Dense midpoint +-2 ULP sweep across all subnormal and normal E4M3FN boundaries
+        float[] boundary = new float[4096];
+        int k = 0;
+        boundary[k++] = 448.0f;
+        boundary[k++] = -448.0f;
+        boundary[k++] = -0.0f;
+        boundary[k++] = 0.0f;
+        for (int m = 0; m <= 16; m++)
+        {
+            uint b = BitConverter.SingleToUInt32Bits((m + 0.5f) / 512.0f);
+            for (int d = -2; d <= 2; d++)
+            {
+                float v = BitConverter.UInt32BitsToSingle((uint)((int)b + d));
+                boundary[k++] = v;
+                boundary[k++] = -v;
+            }
+        }
+        for (int e4 = 1; e4 <= 15; e4++)
+        {
+            for (int m3 = 0; m3 < 8; m3++)
+            {
+                uint baseB = ((uint)(e4 + 120) << 23) | ((uint)m3 << 20);
+                uint midB = baseB | 0x80000u;
+                for (int d = -1; d <= 1; d++)
+                {
+                    float v = Math.Clamp(BitConverter.UInt32BitsToSingle((uint)((int)midB + d)), 0f, 448f);
+                    boundary[k++] = v;
+                    boundary[k++] = -v;
+                }
+                float bv = Math.Clamp(BitConverter.UInt32BitsToSingle(baseB), 0f, 448f);
+                boundary[k++] = bv;
+                boundary[k++] = -bv;
+            }
+        }
+        byte[] boundaryOut = new byte[k];
+        Assert.Equal(1.0f, QuantizationKernels.QuantizeFp8E4M3(boundary.AsSpan(0, k), boundaryOut, writeScale: false));
+        for (int i = 0; i < k; i++)
+        {
+            byte expected = EncodeFp8E4M3Scalar(boundary[i]);
+            Assert.True(boundaryOut[i] == expected,
+                $"FP8 boundary mismatch at i={i}, val={boundary[i]:R}: got=0x{boundaryOut[i]:X2}, exp=0x{expected:X2}");
+        }
+        totalChecked += k;
+
+        // Non-finite inputs must clear payload and return scale 1.0f
+        float[] withNan = new float[32];
+        withNan[17] = float.NaN;
+        byte[] nanOut = new byte[32];
+        Array.Fill(nanOut, (byte)0xAA);
+        Assert.Equal(1.0f, QuantizationKernels.QuantizeFp8E4M3(withNan, nanOut, writeScale: false));
+        Assert.All(nanOut, b => Assert.Equal((byte)0, b));
+
+        float[] withInf = new float[32];
+        withInf[5] = float.NegativeInfinity;
+        byte[] infOut = new byte[32];
+        Array.Fill(infOut, (byte)0xAA);
+        Assert.Equal(1.0f, QuantizationKernels.QuantizeFp8E4M3(withInf, infOut, writeScale: false));
+        Assert.All(infOut, b => Assert.Equal((byte)0, b));
+
+        _output.WriteLine($"[PARITY] Fp8E4M3 BitExact: checked={totalChecked}, mismatches=0");
+    }
+
+    private static byte EncodeFp8E4M3Scalar(float val)
+    {
+        uint bits = BitConverter.SingleToUInt32Bits(val);
+        byte sign = (byte)((bits >> 24) & 0x80u);
+        uint absBits = bits & 0x7FFFFFFFu;
+        if (absBits == 0 || absBits > 0x7F800000u) return 0x00;
+        if (absBits >= 0x43E00000u) return (byte)(sign | 0x7E);
+        if (absBits < 0x3C800000u)
+        {
+            float absVal = BitConverter.UInt32BitsToSingle(absBits);
+            int subMant = (int)MathF.Round(absVal * 512.0f, MidpointRounding.ToEven);
+            if (subMant <= 0) return sign;
+            if (subMant >= 8) return (byte)(sign | 0x08);
+            return (byte)(sign | subMant);
+        }
+        int e4 = (int)(absBits >> 23) - (127 - 7);
+        uint mant23 = absBits & 0x7FFFFFu;
+        uint m3 = mant23 >> 20;
+        uint rem = mant23 & 0xFFFFFu;
+        if (rem > 0x80000u || (rem == 0x80000u && (m3 & 1u) != 0))
+        {
+            m3++;
+            if (m3 >= 8u) { m3 = 0; e4++; }
+        }
+        if (e4 >= 15 && m3 >= 7u) { e4 = 15; m3 = 6u; }
+        return (byte)(sign | (e4 << 3) | (int)m3);
+    }
+
     private static float DecodeFp8Scalar(byte b)
     {
         float sign = (b & 0x80) != 0 ? -1.0f : 1.0f;
