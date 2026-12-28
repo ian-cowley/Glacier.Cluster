@@ -727,20 +727,16 @@ public static class QuantizationKernels
         int i = 0;
         if (AdvSimd.Arm64.IsSupported && input.Length >= 4)
         {
+            var vZeroF = Vector128<float>.Zero;
             var vInvScale = Vector128.Create(invScale);
             var vAbsMask = Vector128.Create(0x7FFFFFFFu);
-            var vSign8Mask = Vector128.Create(0x80u);
-            var vOverflowThresh = Vector128.Create(0x43E00000u);
             var vSubThresh = Vector128.Create(0x3C800000u);
-            var vInfBits = Vector128.Create(0x7F800000u);
-            var vExpBias = Vector128.Create(120u);
-            var vMant23Mask = Vector128.Create(0x7FFFFFu);
-            var vRemMask = Vector128.Create(0xFFFFFu);
-            var vHalfRem = Vector128.Create(0x80000u);
+            var vHalfMinusBias = Vector128.Create(0xC407FFFFu); // 0x0007FFFFu - (120 << 23) mod 2^32
             var vOne = Vector128.Create(1u);
-            var vEight = Vector128.Create(8u);
             var vMaxMagByte = Vector128.Create(0x7Eu);
-            var v512 = Vector128.Create(512.0f);
+            var vSubMagic = Vector128.Create(16384.0f); // 2^14 -> ULP = 2^-9 = 1/512 (exact E4M3FN subnormal step)
+            var vSubMagicBits = vSubMagic.AsUInt32();
+            var vSignByte = Vector128.Create((byte)0x80);
 
             ref float rIn = ref MemoryMarshal.GetReference(input);
             ref byte rOut = ref MemoryMarshal.GetReference(output);
@@ -748,23 +744,40 @@ public static class QuantizationKernels
             int limit16 = input.Length - 16;
             for (; i <= limit16; i += 16)
             {
-                var r0 = QuantizeFp8QuadAdvSimd(Vector128.LoadUnsafe(ref rIn, (nuint)i), vInvScale, vAbsMask, vSign8Mask, vOverflowThresh, vSubThresh, vInfBits, vExpBias, vMant23Mask, vRemMask, vHalfRem, vOne, vEight, vMaxMagByte, v512);
-                var r1 = QuantizeFp8QuadAdvSimd(Vector128.LoadUnsafe(ref rIn, (nuint)(i + 4)), vInvScale, vAbsMask, vSign8Mask, vOverflowThresh, vSubThresh, vInfBits, vExpBias, vMant23Mask, vRemMask, vHalfRem, vOne, vEight, vMaxMagByte, v512);
-                var r2 = QuantizeFp8QuadAdvSimd(Vector128.LoadUnsafe(ref rIn, (nuint)(i + 8)), vInvScale, vAbsMask, vSign8Mask, vOverflowThresh, vSubThresh, vInfBits, vExpBias, vMant23Mask, vRemMask, vHalfRem, vOne, vEight, vMaxMagByte, v512);
-                var r3 = QuantizeFp8QuadAdvSimd(Vector128.LoadUnsafe(ref rIn, (nuint)(i + 12)), vInvScale, vAbsMask, vSign8Mask, vOverflowThresh, vSubThresh, vInfBits, vExpBias, vMant23Mask, vRemMask, vHalfRem, vOne, vEight, vMaxMagByte, v512);
+                // FindMaxAbsolute already guaranteed finite inputs (no NaN/Inf).
+                // IEEE-754 FMLA(+0.0f, -0.0f, +invScale) == +0.0f clears -0.0f -> 0x00 with zero extra instructions.
+                var b0 = AdvSimd.FusedMultiplyAdd(vZeroF, Vector128.LoadUnsafe(ref rIn, (nuint)i), vInvScale).AsUInt32();
+                var b1 = AdvSimd.FusedMultiplyAdd(vZeroF, Vector128.LoadUnsafe(ref rIn, (nuint)(i + 4)), vInvScale).AsUInt32();
+                var b2 = AdvSimd.FusedMultiplyAdd(vZeroF, Vector128.LoadUnsafe(ref rIn, (nuint)(i + 8)), vInvScale).AsUInt32();
+                var b3 = AdvSimd.FusedMultiplyAdd(vZeroF, Vector128.LoadUnsafe(ref rIn, (nuint)(i + 12)), vInvScale).AsUInt32();
 
-                var s0 = AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(r0), r1);
-                var s1 = AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(r2), r3);
-                var b16 = AdvSimd.ExtractNarrowingSaturateUnsignedUpper(AdvSimd.ExtractNarrowingSaturateUnsignedLower(s0), s1);
-                b16.StoreUnsafe(ref rOut, (nuint)i);
+                var m0 = QuantizeFp8MagQuadAdvSimd(b0, vAbsMask, vSubThresh, vHalfMinusBias, vOne, vMaxMagByte, vSubMagic, vSubMagicBits);
+                var m1 = QuantizeFp8MagQuadAdvSimd(b1, vAbsMask, vSubThresh, vHalfMinusBias, vOne, vMaxMagByte, vSubMagic, vSubMagicBits);
+                var m2 = QuantizeFp8MagQuadAdvSimd(b2, vAbsMask, vSubThresh, vHalfMinusBias, vOne, vMaxMagByte, vSubMagic, vSubMagicBits);
+                var m3 = QuantizeFp8MagQuadAdvSimd(b3, vAbsMask, vSubThresh, vHalfMinusBias, vOne, vMaxMagByte, vSubMagic, vSubMagicBits);
+
+                // UZP1 packs 16 magnitude bytes; UZP2 extracts 16 top bytes (sign bit 31 -> bit 7) in 3 ops total.
+                var sm0 = AdvSimd.Arm64.UnzipEven(m0.AsUInt16(), m1.AsUInt16());
+                var sm1 = AdvSimd.Arm64.UnzipEven(m2.AsUInt16(), m3.AsUInt16());
+                var mag16 = AdvSimd.Arm64.UnzipEven(sm0.AsByte(), sm1.AsByte());
+
+                var hi16_0 = AdvSimd.Arm64.UnzipOdd(b0.AsUInt16(), b1.AsUInt16());
+                var hi16_1 = AdvSimd.Arm64.UnzipOdd(b2.AsUInt16(), b3.AsUInt16());
+                var sign16 = AdvSimd.And(AdvSimd.Arm64.UnzipOdd(hi16_0.AsByte(), hi16_1.AsByte()), vSignByte);
+
+                AdvSimd.Or(sign16, mag16).StoreUnsafe(ref rOut, (nuint)i);
             }
 
+            var vSign8Mask = Vector128.Create(0x80u);
             int limit4 = input.Length - 4;
             for (; i <= limit4; i += 4)
             {
-                var r0 = QuantizeFp8QuadAdvSimd(Vector128.LoadUnsafe(ref rIn, (nuint)i), vInvScale, vAbsMask, vSign8Mask, vOverflowThresh, vSubThresh, vInfBits, vExpBias, vMant23Mask, vRemMask, vHalfRem, vOne, vEight, vMaxMagByte, v512);
-                var p16 = AdvSimd.ExtractNarrowingSaturateLower(r0);
-                var p8 = AdvSimd.ExtractNarrowingSaturateUnsignedLower(Vector128.Create(p16, p16));
+                var b0 = AdvSimd.FusedMultiplyAdd(vZeroF, Vector128.LoadUnsafe(ref rIn, (nuint)i), vInvScale).AsUInt32();
+                var m0 = QuantizeFp8MagQuadAdvSimd(b0, vAbsMask, vSubThresh, vHalfMinusBias, vOne, vMaxMagByte, vSubMagic, vSubMagicBits);
+                var s0 = AdvSimd.And(AdvSimd.ShiftRightLogical(b0, 24), vSign8Mask);
+                var r0 = AdvSimd.Or(s0, m0);
+                var p16 = AdvSimd.ExtractNarrowingLower(r0);
+                var p8 = AdvSimd.ExtractNarrowingLower(Vector128.Create(p16, p16));
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref rOut, i), p8.AsUInt32().ToScalar());
             }
         }
@@ -866,61 +879,31 @@ public static class QuantizationKernels
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<int> QuantizeFp8QuadAdvSimd(
-        Vector128<float> src,
-        Vector128<float> vInvScale,
+    private static Vector128<uint> QuantizeFp8MagQuadAdvSimd(
+        Vector128<uint> bits,
         Vector128<uint> vAbsMask,
-        Vector128<uint> vSign8Mask,
-        Vector128<uint> vOverflowThresh,
         Vector128<uint> vSubThresh,
-        Vector128<uint> vInfBits,
-        Vector128<uint> vExpBias,
-        Vector128<uint> vMant23Mask,
-        Vector128<uint> vRemMask,
-        Vector128<uint> vHalfRem,
+        Vector128<uint> vHalfMinusBias,
         Vector128<uint> vOne,
-        Vector128<uint> vEight,
         Vector128<uint> vMaxMagByte,
-        Vector128<float> v512)
+        Vector128<float> vSubMagic,
+        Vector128<uint> vSubMagicBits)
     {
-        var bits = AdvSimd.Multiply(src, vInvScale).AsUInt32();
-        var sign8 = AdvSimd.And(AdvSimd.ShiftRightLogical(bits, 24), vSign8Mask);
         var absBits = AdvSimd.And(bits, vAbsMask);
 
-        var e4 = AdvSimd.Subtract(AdvSimd.ShiftRightLogical(absBits, 23), vExpBias);
-        var mant23 = AdvSimd.And(absBits, vMant23Mask);
-        var m3 = AdvSimd.ShiftRightLogical(mant23, 20);
-        var rem = AdvSimd.And(mant23, vRemMask);
+        // Normal path: fold (0x7FFFF - 120<<23) into 1 ADD, add odd bit (bit 20 of absBits) for
+        // round-to-nearest-even, shift >> 20, and saturate to 0x7E (handles >= 448.0f & carries).
+        var oddBit = AdvSimd.And(AdvSimd.ShiftRightLogical(absBits, 20), vOne);
+        var rounded = AdvSimd.Add(AdvSimd.Add(absBits, vHalfMinusBias), oddBit);
+        var normByte = AdvSimd.Min(AdvSimd.ShiftRightLogical(rounded, 20), vMaxMagByte);
 
-        var gtHalf = AdvSimd.CompareGreaterThan(rem, vHalfRem);
-        var eqHalf = AdvSimd.CompareEqual(rem, vHalfRem);
-        var oddM3 = AdvSimd.CompareEqual(AdvSimd.And(m3, vOne), vOne);
-        var roundMask = AdvSimd.Or(gtHalf, AdvSimd.And(eqHalf, oddM3));
+        // Subnormal path: adding 16384.0f (2^14, ULP = 2^-9 = 1/512) performs exact IEEE-754
+        // round-to-nearest-even to multiples of 1/512 in a single FADD (result in [0..8] for |x| < 2^-6).
+        var subByte = AdvSimd.Subtract(
+            AdvSimd.Add(absBits.AsSingle(), vSubMagic).AsUInt32(),
+            vSubMagicBits);
 
-        m3 = AdvSimd.Add(m3, AdvSimd.And(roundMask, vOne));
-        var carryMask = AdvSimd.CompareEqual(m3, vEight);
-        m3 = AdvSimd.BitwiseSelect(carryMask, Vector128<uint>.Zero, m3);
-        e4 = AdvSimd.Add(e4, AdvSimd.And(carryMask, vOne));
-
-        var normByte = AdvSimd.Min(AdvSimd.Or(AdvSimd.ShiftLeftLogical(e4, 3), m3), vMaxMagByte);
-
-        var subF = AdvSimd.RoundToNearest(AdvSimd.Multiply(absBits.AsSingle(), v512));
-        var qSub = AdvSimd.ConvertToInt32RoundToZero(subF).AsUInt32();
-        var subByte = AdvSimd.Min(qSub, vEight);
-
-        var isSubMask = AdvSimd.CompareLessThan(absBits, vSubThresh);
-        var magByte = AdvSimd.BitwiseSelect(isSubMask, subByte, normByte);
-
-        var isOverflowMask = AdvSimd.CompareGreaterThanOrEqual(absBits, vOverflowThresh);
-        magByte = AdvSimd.BitwiseSelect(isOverflowMask, vMaxMagByte, magByte);
-
-        var res32 = AdvSimd.Or(sign8, magByte);
-        // Cluster E4M3FN semantics: exact zero (including -0.0f) and NaN both map to 0x00.
-        var isZeroOrNan = AdvSimd.Or(
-            AdvSimd.CompareEqual(absBits, Vector128<uint>.Zero),
-            AdvSimd.CompareGreaterThan(absBits, vInfBits));
-        res32 = AdvSimd.BitwiseSelect(isZeroOrNan, Vector128<uint>.Zero, res32);
-        return res32.AsInt32();
+        return AdvSimd.BitwiseSelect(AdvSimd.CompareLessThan(absBits, vSubThresh), subByte, normByte);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
