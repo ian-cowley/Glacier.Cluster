@@ -55,5 +55,17 @@ public enum ClusterMessageType : byte
     JobSubmission = 0x40,
 
     /// <summary>0x41: Coordinator-to-Client final job completion telemetry and metrics.</summary>
-    JobCompletion = 0x41
+    JobCompletion = 0x41,
+
+    /// <summary>0x72: Compact 128-byte DISCO speculative draft frame (token IDs + scalar probabilities).</summary>
+    DiscoSpecDraft = 0x72,
+
+    /// <summary>0x73: Compact 128-byte DISCO speculative verification result frame.</summary>
+    DiscoSpecVerify = 0x73,
+
+    /// <summary>0x74: Layer-pipelined TQ3 3-bit KV cache chunk frame for disaggregated prefill-decode.</summary>
+    Tq3KvLayerChunk = 0x74,
+
+    /// <summary>0x75: TQ3 KV disaggregation completion acknowledgment frame.</summary>
+    Tq3KvAck = 0x75
 }
