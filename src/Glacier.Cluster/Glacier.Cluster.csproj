@@ -14,8 +14,9 @@
 
     <!-- NuGet Package Metadata -->
     <PackageId>Glacier.Cluster</PackageId>
-    <Version>1.6.0</Version>
-    <PackageReleaseNotes>v1.6.0: Added Prima.cpp HaldaFleetPartitioner (exact heterogeneity-aware VRAM/RAM/NVMe DP layer partitioner with pinned OS/Hyper-V RAM protection, SATA HDD spill rejection, and PRP overlap modeling; 1.59x-2.21x cluster throughput), Cross-PC Async Saguaro geometric fan-out + 128B DISCO frames + opt-in JuDi delimiter-aware divergence gate + TQ3 3-bit KV disaggregated prefill-decode streaming transport (PR #38), and AdvSimd Arm64 magic-bias FP8 E4M3FN quantization (2.61x on Apple M6, PR #40).
+    <Version>1.7.0</Version>
+    <PackageReleaseNotes>v1.7.0: Added ClusterInferenceRoutingMetadata (AdapterId, RepoCommitSha, ResponseFormatJson, GrammarPresetId, affinity key, commit freshness check) and ClusterBenchSlipPolicyGate for Pillar 25/26 cluster routing and regression gating.
+v1.6.0: Added Prima.cpp HaldaFleetPartitioner (exact heterogeneity-aware VRAM/RAM/NVMe DP layer partitioner with pinned OS/Hyper-V RAM protection, SATA HDD spill rejection, and PRP overlap modeling; 1.59x-2.21x cluster throughput), Cross-PC Async Saguaro geometric fan-out + 128B DISCO frames + opt-in JuDi delimiter-aware divergence gate + TQ3 3-bit KV disaggregated prefill-decode streaming transport (PR #38), and AdvSimd Arm64 magic-bias FP8 E4M3FN quantization (2.61x on Apple M6, PR #40).
 v1.5.0: Added ARM64 NEON (AdvSimd) SIMD hot paths in QuantizationKernels, NodeHardwareProfile, and SimulatorTopologyBuilder with M6 parity tests; aligned Glacier.Codec 1.8.0, Glacier.Formats 2.1.0, Glacier.Inference 1.16.0, and Glacier.Polaris 1.2.11 dependencies.
 v1.4.5: Aligned Glacier.Formats 2.0.0 dependency.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
