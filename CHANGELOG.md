@@ -2,6 +2,11 @@
 
 All notable changes to `Glacier.Cluster` are documented here.
 
+## v1.7.0 (2026-12-30)
+
+- Added `ClusterInferenceRoutingMetadata` (`AdapterId`, `RepoCommitSha`, `ResponseFormatJson`, `GrammarPresetId`, affinity key, commit freshness check) and `ClusterBenchSlipPolicyGate` for Pillar 25/26 cluster routing and regression gating (`PR #46`).
+- Aligned `Glacier.Polaris 1.2.12` (`PR #44`) and `Glacier.Inference 1.18.3` (`PR #36`).
+
 ## v1.6.0 (2026-12-28)
 
 - Added `HaldaFleetPartitioner` (`Glacier.Cluster.Inference.Pipeline`), an exact heterogeneity-aware dynamic-programming layer partitioner (Prima.cpp Halda) over multi-tier VRAM / safe RAM / NVMe nodes that strictly enforces pinned OS/Hyper-V RAM budgets, explicitly rejects SATA HDD cold spill (and slow disks below bandwidth floor), models Prima.cpp PRP Direct-IO NVMe overlap, and yields `1.59x–2.21x` cluster throughput over uniform splits (`DS4.1 85GB`: `15.94 -> 35.24 tok/s`, `236B MoE`: `3.40 -> 5.74 tok/s`).
